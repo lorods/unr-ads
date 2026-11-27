@@ -6,6 +6,7 @@ import {
 	PARTICIPATION_CREDIT_DISCLAIMER,
 	PLAYER_BOARD_SIZE,
 	REGISTERED_TOURNAMENT_TEAMS,
+	buildMissingSessionErrorMsg,
 	createBingoDatabase,
 	extractBoardSelectionFromStates
 } from '$lib/db/bingoDatabase.js';
@@ -42,7 +43,10 @@ export async function GET({ url }) {
 	const authToken = url.searchParams.get('authToken');
 
 	const db = createBingoDatabase({ sessionId });
-	const snapshot = await db.getSessionSnapshot();
+	const [existence, snapshot] = await Promise.all([
+		db.checkSessionExists(),
+		db.getSessionSnapshot()
+	]);
 
 	let originality = null;
 	if (candidateName !== null) {
@@ -74,7 +78,8 @@ export async function GET({ url }) {
 	return json({
 		ok: true,
 		sessionId,
-		sessionStatus: snapshot.session?.status ?? null,
+		sessionExists: existence.exists,
+		sessionStatus: existence.status ?? snapshot.session?.status ?? null,
 		registeredTeams: REGISTERED_TOURNAMENT_TEAMS,
 		disclaimer: PARTICIPATION_CREDIT_DISCLAIMER,
 		originality,
@@ -103,12 +108,55 @@ export async function POST({ request }) {
 	const action = body?.action || 'register';
 	const sessionId = (body?.sessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID;
 	const db = createBingoDatabase({ sessionId });
+	const existence = await db.checkSessionExists();
+
+	if (action === 'check_session') {
+		return json({
+			ok: true,
+			sessionId,
+			exists: existence.exists,
+			sessionStatus: existence.status
+		});
+	}
+
+	const effectiveStatus = body?.sessionStatus ?? existence.status ?? null;
+	const isLocalClientConfirmedSession = Boolean(
+		db.useLocalFallback && body?.sessionInitialized === true && effectiveStatus
+	);
+	const sessionExists = existence.exists || isLocalClientConfirmedSession;
+
+	const MUTATING_ACTIONS = new Set([
+		'register',
+		'reaccess',
+		'update_board',
+		'mark_cards',
+		'toggle_mark',
+		'update_name'
+	]);
+	if (MUTATING_ACTIONS.has(action) && !sessionExists) {
+		return json(
+			{
+				ok: false,
+				code: 'SESSION_NOT_FOUND',
+				error: buildMissingSessionErrorMsg(sessionId)
+			},
+			{ status: 404 }
+		);
+	}
+
+	if (db.useLocalFallback && !existence.exists && isLocalClientConfirmedSession) {
+		db.hydrateLocalFallbackSession({
+			status: effectiveStatus,
+			thresholdDistanceMeters: Number(body?.thresholdDistanceMeters) || 1550
+		});
+	}
+
 	const snapshot = await db.getSessionSnapshot();
 
 	const clientParticipants = Array.isArray(body?.existingParticipants)
 		? body.existingParticipants
 		: [];
-	if (db.useLocalFallback && clientParticipants.length > 0) {
+	if (db.useLocalFallback && sessionExists && clientParticipants.length > 0) {
 		const serverPlayerIds = new Set(snapshot.results.map((r) => r.playerId));
 		for (const cp of clientParticipants) {
 			if (!cp?.playerId || serverPlayerIds.has(cp.playerId)) continue;
@@ -141,7 +189,6 @@ export async function POST({ request }) {
 		}
 	}
 	const mergedParticipants = [...snapshot.results, ...clientParticipants];
-	const effectiveStatus = body?.sessionStatus ?? snapshot.session?.status ?? null;
 
 	if (action === 'validate_name') {
 		const originality = validateParticipantNameOriginality(

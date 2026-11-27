@@ -15,6 +15,7 @@
 		PARTICIPATION_CREDIT_DISCLAIMER,
 		REGISTERED_TOURNAMENT_TEAMS,
 		SESSION_STATUS,
+		buildMissingSessionErrorMsg,
 		createBingoDatabase,
 		extractBoardSelectionFromStates,
 		normalizeSessionStatus
@@ -33,8 +34,14 @@
 	/** @type {{ initialTab?: 'session' | 'board_inspector' | 'history' }} */
 	let { initialTab = 'session' } = $props();
 
+	const GUEST_BOARD_CACHE_KEY = 'mousetrapbingo_guest_board_cache';
+
 	let activeSpaView = $state(initialTab);
 	let sessionId = $state(DEFAULT_SESSION_ID);
+	let activeSessionId = $state(DEFAULT_SESSION_ID);
+	let sessionValidationStatus = $state('checking'); // 'checking' | 'exists' | 'missing'
+	let sessionValidationMsg = $state('');
+	let sessionValidationSeq = 0;
 	let forceLocalMode = $state(!isFirebaseConfigured);
 
 	let snapshot = $state({
@@ -69,9 +76,15 @@
 	let teamRegistrationError = $state('');
 	let dialogSubmitting = $state(false);
 
-	// Seleção de cartas para montagem da cartela (10 cartas) e marcações manuais em tempo real
-	let draftSelectedCardIds = $state(generateValidCardSelection(PLAYER_BOARD_SIZE));
-	let draftMarkedCardIds = $state([]);
+	// Cartela temporária em cache (independente de sessão, exclusiva para estado sem autenticação)
+	let guestSelectedCardIds = $state(generateValidCardSelection(PLAYER_BOARD_SIZE));
+	let guestMarkedCardIds = $state([]);
+	let hasGuestCacheDraft = $state(false);
+
+	// Cartela autenticada (isolada por sessão; nunca transferida para outra sessão)
+	let authSelectedCardIds = $state([]);
+	let authMarkedCardIds = $state([]);
+
 	let boardFilterMode = $state('all'); // 'all' | 'chosen' | 'unselected' | 'marked_occurred' | 'unmarked_occurred'
 	let lastSyncedPlayerId = null;
 	let lastSyncedBoardSignature = '';
@@ -93,11 +106,46 @@
 		isAvulsoToggleRight ? PARTICIPANT_TYPE.INDIVIDUAL : PARTICIPANT_TYPE.TEAM
 	);
 
+	let normalizedSessionInput = $derived(
+		(sessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID
+	);
+
+	let hasPendingSessionChange = $derived(normalizedSessionInput !== activeSessionId);
+
+	let isSessionUnavailable = $derived(
+		hasPendingSessionChange ||
+			sessionValidationStatus !== 'exists' ||
+			!snapshot.initialized ||
+			snapshot.sessionId !== normalizedSessionInput
+	);
+
 	let currentSessionStatus = $derived(
 		snapshot.initialized ? (normalizeSessionStatus(snapshot.session?.status) ?? 'lobby') : null
 	);
 
 	let nameIsLockedBySession = $derived(isParticipantNameLocked(currentSessionStatus));
+
+	let isViewingAuthenticatedBoard = $derived(
+		Boolean(!isSessionUnavailable && connectedParticipant)
+	);
+
+	let activeSelectedCardIds = $derived(
+		isViewingAuthenticatedBoard ? authSelectedCardIds : guestSelectedCardIds
+	);
+
+	let activeMarkedCardIds = $derived(
+		isViewingAuthenticatedBoard ? authMarkedCardIds : guestMarkedCardIds
+	);
+
+	// Bloqueia alterações tanto no cache quanto no banco enquanto a sessão não existir;
+	// se a sessão existir e o usuário não estiver autenticado, libera a montagem no cache independente do status da sessão.
+	let canEditBoardSelection = $derived(
+		!isSessionUnavailable && (!isViewingAuthenticatedBoard || !nameIsLockedBySession)
+	);
+
+	let canToggleCardMarks = $derived(!isSessionUnavailable);
+
+	let canMutateDb = $derived(!isSessionUnavailable);
 
 	// Ciclo de vida em 4 estágios (Requisitos A, B, C, D)
 	let lifecycleStage = $derived.by(() => {
@@ -256,13 +304,14 @@
 		);
 	});
 
-	// Visão situacional completa dos 20 cards para a equipe/usuário conectado (Requisito E)
+	// Visão situacional completa dos 20 cards para a equipe/usuário conectado ou rascunho em cache (Requisito E)
 	let situationalBoard = $derived.by(() => {
 		const occurringSet = new Set(snapshot.session?.occurringEventIds ?? []);
-		const hasRecord = Boolean(currentPlayerRecord);
+		const hasRecord = Boolean(isViewingAuthenticatedBoard && currentPlayerRecord);
 
-		let selectedIds = draftSelectedCardIds;
+		let selectedIds = activeSelectedCardIds;
 		if (
+			isViewingAuthenticatedBoard &&
 			nameIsLockedBySession &&
 			hasRecord &&
 			Array.isArray(currentPlayerRecord.cardStates)
@@ -273,9 +322,9 @@
 
 		const selectedSet = new Set(selectedIds);
 		const rawMarkedIds =
-			!nameIsLockedBySession || !hasRecord
-				? draftMarkedCardIds
-				: (currentPlayerRecord?.markedCardIds ?? draftMarkedCardIds);
+			!isViewingAuthenticatedBoard || !nameIsLockedBySession || !hasRecord
+				? activeMarkedCardIds
+				: (currentPlayerRecord?.markedCardIds ?? activeMarkedCardIds);
 		const markedSet = new Set(rawMarkedIds.filter((id) => selectedSet.has(id)));
 
 		const allCards = snapshot.cards.map((card) => {
@@ -331,7 +380,7 @@
 	});
 
 	let draftSelectionValidation = $derived(
-		validateCardSelection(draftSelectedCardIds, snapshot.cards)
+		validateCardSelection(activeSelectedCardIds, snapshot.cards)
 	);
 
 	let filteredInspectorCards = $derived.by(() => {
@@ -344,6 +393,98 @@
 
 	function getParticipantStorageKey(sessId) {
 		return `mousetrapbingo_participant_auth_${sessId}`;
+	}
+
+	function sanitizeCachedCardIds(rawIds, maxLen = PLAYER_BOARD_SIZE) {
+		if (!Array.isArray(rawIds)) return [];
+		const unique = [];
+		const seen = new Set();
+		for (const id of rawIds) {
+			if (
+				Number.isInteger(id) &&
+				id >= 0 &&
+				id < TOTAL_BINGO_CARDS &&
+				!seen.has(id) &&
+				unique.length < maxLen
+			) {
+				seen.add(id);
+				unique.push(id);
+			}
+		}
+		return unique.sort((a, b) => a - b);
+	}
+
+	function readGuestBoardCache() {
+		if (typeof window === 'undefined' || !window.localStorage) return null;
+		try {
+			const raw = window.localStorage.getItem(GUEST_BOARD_CACHE_KEY);
+			if (!raw) return null;
+			const parsed = JSON.parse(raw);
+			const selectedCardIds = sanitizeCachedCardIds(parsed?.selectedCardIds, PLAYER_BOARD_SIZE);
+			const selectedSet = new Set(selectedCardIds);
+			const markedCardIds = sanitizeCachedCardIds(parsed?.markedCardIds, PLAYER_BOARD_SIZE).filter(
+				(id) => selectedSet.has(id)
+			);
+			return {
+				selectedCardIds,
+				markedCardIds,
+				hasCustomDraft: Boolean(parsed?.hasCustomDraft)
+			};
+		} catch {
+			return null;
+		}
+	}
+
+	function hydrateGuestBoardFromCache(cardsCatalog = snapshot.cards) {
+		const cached = readGuestBoardCache();
+		if (cached) {
+			guestSelectedCardIds = cached.selectedCardIds;
+			guestMarkedCardIds = cached.markedCardIds;
+			hasGuestCacheDraft = cached.hasCustomDraft;
+			return;
+		}
+		// Gera apenas em memória se ainda não há cache gravado; só persiste quando o usuário editar em uma sessão existente.
+		if (guestSelectedCardIds.length === 0) {
+			guestSelectedCardIds = generateValidCardSelection(PLAYER_BOARD_SIZE, cardsCatalog);
+		}
+		guestMarkedCardIds = [];
+		hasGuestCacheDraft = false;
+	}
+
+	function saveGuestBoardCache(selectedCardIds, markedCardIds) {
+		if (isSessionUnavailable) return;
+		if (typeof window === 'undefined' || !window.localStorage) return;
+		try {
+			const cleanSelected = sanitizeCachedCardIds(selectedCardIds, PLAYER_BOARD_SIZE);
+			const selectedSet = new Set(cleanSelected);
+			const cleanMarked = sanitizeCachedCardIds(markedCardIds, PLAYER_BOARD_SIZE).filter((id) =>
+				selectedSet.has(id)
+			);
+			window.localStorage.setItem(
+				GUEST_BOARD_CACHE_KEY,
+				JSON.stringify({
+					selectedCardIds: cleanSelected,
+					markedCardIds: cleanMarked,
+					hasCustomDraft: true,
+					updatedAt: new Date().toISOString()
+				})
+			);
+		} catch {
+			// Ignora falha de gravação em localStorage
+		}
+	}
+
+	function clearGuestBoardCache(cardsCatalog = snapshot.cards) {
+		if (typeof window !== 'undefined' && window.localStorage) {
+			try {
+				window.localStorage.removeItem(GUEST_BOARD_CACHE_KEY);
+			} catch {
+				// Ignora falha ao limpar cache
+			}
+		}
+		guestSelectedCardIds = generateValidCardSelection(PLAYER_BOARD_SIZE, cardsCatalog);
+		guestMarkedCardIds = [];
+		hasGuestCacheDraft = false;
 	}
 
 	function showFeedback(message, type = 'info') {
@@ -390,7 +531,7 @@
 		}
 	}
 
-	function connectDatabase() {
+	function connectDatabase(targetSessionId = sessionId) {
 		if (unsubscribeSnapshot) {
 			unsubscribeSnapshot();
 			unsubscribeSnapshot = null;
@@ -398,9 +539,15 @@
 
 		lastSyncedPlayerId = null;
 		lastSyncedBoardSignature = '';
+		authSelectedCardIds = [];
+		authMarkedCardIds = [];
 
-		const cleanSessionId = (sessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID;
+		const cleanSessionId = (targetSessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID;
+		activeSessionId = cleanSessionId;
 		restoreConnectedParticipant(cleanSessionId);
+		if (!connectedParticipant) {
+			hydrateGuestBoardFromCache(snapshot.cards);
+		}
 
 		dbInstance = createBingoDatabase({
 			sessionId: cleanSessionId,
@@ -410,7 +557,32 @@
 		unsubscribeSnapshot = dbInstance.subscribe(
 			(nextSnap) => {
 				snapshot = nextSnap;
-				if (connectedParticipant?.playerId) {
+				if (nextSnap.sessionId === normalizedSessionInput) {
+					if (nextSnap.initialized) {
+						sessionValidationStatus = 'exists';
+						sessionValidationMsg = '';
+					} else {
+						sessionValidationStatus = 'missing';
+						sessionValidationMsg = buildMissingSessionErrorMsg(
+							cleanSessionId,
+							'a cartela em cache ou itens do banco de dados'
+						);
+					}
+				}
+
+				if (!nextSnap.initialized) {
+					lastSyncedPlayerId = null;
+					lastSyncedBoardSignature = '';
+					authSelectedCardIds = [];
+					authMarkedCardIds = [];
+					if (connectedParticipant) {
+						connectedParticipant = null;
+					}
+					if (showIdentityDialog) {
+						showIdentityDialog = false;
+					}
+					hydrateGuestBoardFromCache(nextSnap.cards);
+				} else if (connectedParticipant?.playerId) {
 					const activeId = connectedParticipant.playerId;
 					const found = nextSnap.results.find((r) => r.playerId === activeId);
 					if (found && Array.isArray(found.cardStates)) {
@@ -419,7 +591,8 @@
 						const isPlayerSwitch = lastSyncedPlayerId !== activeId;
 						const isExternalBoardUpdate =
 							incomingSignature !== lastSyncedBoardSignature &&
-							draftSelectedCardIds.length === PLAYER_BOARD_SIZE;
+							(authSelectedCardIds.length === 0 ||
+								authSelectedCardIds.length === PLAYER_BOARD_SIZE);
 						const sessionLocked = isParticipantNameLocked(
 							normalizeSessionStatus(nextSnap.session?.status)
 						);
@@ -428,29 +601,100 @@
 							selectedCardIds.length === PLAYER_BOARD_SIZE &&
 							(isPlayerSwitch || isExternalBoardUpdate || sessionLocked)
 						) {
-							draftSelectedCardIds = [...selectedCardIds];
+							authSelectedCardIds = [...selectedCardIds];
 							lastSyncedBoardSignature = incomingSignature;
 						}
 						if (isPlayerSwitch || Array.isArray(found.markedCardIds)) {
-							draftMarkedCardIds = Array.isArray(found.markedCardIds)
+							authMarkedCardIds = Array.isArray(found.markedCardIds)
 								? [...found.markedCardIds]
 								: [];
 						}
 						lastSyncedPlayerId = activeId;
+					} else {
+						// Sessão existente, mas este participante não existe mais nela: volta ao modo sem autenticação sem vazar cartela anterior
+						lastSyncedPlayerId = null;
+						lastSyncedBoardSignature = '';
+						authSelectedCardIds = [];
+						authMarkedCardIds = [];
+						persistConnectedParticipant(cleanSessionId, null);
+						hydrateGuestBoardFromCache(nextSnap.cards);
 					}
 				} else {
 					lastSyncedPlayerId = null;
 					lastSyncedBoardSignature = '';
+					authSelectedCardIds = [];
+					authMarkedCardIds = [];
 				}
 				refreshPreviousSessionsHistory();
 			},
 			() => {
 				if (!forceLocalMode) {
 					forceLocalMode = true;
-					connectDatabase();
+					connectDatabase(cleanSessionId);
 				}
 			}
 		);
+	}
+
+	async function validateSessionOnBlur({ notifyIfMissing = true } = {}) {
+		const cleanSessionId = (sessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID;
+		if (sessionId !== cleanSessionId) {
+			sessionId = cleanSessionId;
+		}
+
+		const seq = ++sessionValidationSeq;
+		sessionValidationStatus = 'checking';
+
+		const useLocal = forceLocalMode || !isFirebaseConfigured;
+		const validatorDb = createBingoDatabase({
+			sessionId: cleanSessionId,
+			useLocalFallback: useLocal
+		});
+
+		let exists = false;
+		try {
+			const result = await validatorDb.checkSessionExists();
+			exists = Boolean(result?.exists);
+		} catch {
+			exists = false;
+		}
+
+		if (seq !== sessionValidationSeq) return exists;
+
+		if (cleanSessionId !== activeSessionId || !dbInstance) {
+			connectDatabase(cleanSessionId);
+		} else {
+			// Re-sincroniza snapshot atual para refletir eventual criação/remoção externa na mesma sessão
+			try {
+				const latestSnap = await dbInstance.getSessionSnapshot();
+				if (seq !== sessionValidationSeq) return exists;
+				snapshot = latestSnap;
+				exists = Boolean(latestSnap.initialized);
+			} catch {
+				// Mantém o resultado de checkSessionExists
+			}
+		}
+
+		if (exists) {
+			sessionValidationStatus = 'exists';
+			sessionValidationMsg = '';
+		} else {
+			sessionValidationStatus = 'missing';
+			sessionValidationMsg = buildMissingSessionErrorMsg(
+				cleanSessionId,
+				'a cartela em cache ou itens do banco de dados'
+			);
+			connectedParticipant = null;
+			authSelectedCardIds = [];
+			authMarkedCardIds = [];
+			showIdentityDialog = false;
+			hydrateGuestBoardFromCache(snapshot.cards);
+			if (notifyIfMissing) {
+				showFeedback(sessionValidationMsg, 'error');
+			}
+		}
+
+		return exists;
 	}
 
 	async function refreshPreviousSessionsHistory() {
@@ -470,7 +714,9 @@
 	}
 
 	onMount(() => {
-		connectDatabase();
+		hydrateGuestBoardFromCache(BINGO_CARDS_SEED);
+		connectDatabase(sessionId);
+		validateSessionOnBlur({ notifyIfMissing: false });
 		return () => {
 			if (unsubscribeSnapshot) unsubscribeSnapshot();
 		};
@@ -555,6 +801,16 @@
 	}
 
 	function openIdentityModal(mode = 'register') {
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a identificação ou itens do banco de dados'
+				),
+				'error'
+			);
+			return;
+		}
 		dialogMode = mode;
 		dialogServerError = '';
 		teamRegistrationError = '';
@@ -578,6 +834,15 @@
 	async function handleSubmitIdentityDialog(event) {
 		event?.preventDefault();
 		if (!dbInstance) return;
+
+		if (isSessionUnavailable) {
+			dialogServerError = buildMissingSessionErrorMsg(
+				normalizedSessionInput,
+				'a cartela em cache ou itens do banco de dados'
+			);
+			showFeedback(dialogServerError, 'error');
+			return;
+		}
 
 		dialogServerError = '';
 		teamRegistrationError = '';
@@ -705,24 +970,28 @@
 						? extractBoardSelectionFromStates(existingMatch.cardStates).selectedCardIds
 						: [];
 
-			const isCurrentDraftCompleteAndValid =
-				draftSelectedCardIds.length === PLAYER_BOARD_SIZE &&
-				validateCardSelection(draftSelectedCardIds, snapshot.cards).valid;
+			const isTransferringFromUnauth = Boolean(
+				dialogMode === 'register' && !connectedParticipant
+			);
 
+			const isGuestCacheCompleteAndValid =
+				guestSelectedCardIds.length === PLAYER_BOARD_SIZE &&
+				validateCardSelection(guestSelectedCardIds, snapshot.cards).valid;
+
+			// Regra de transferência: nem marcações nem seleção de cards são transferidos de uma sessão
+			// autenticada para outra; APENAS do cache sem autenticação para uma sessão autenticada.
 			const initialBoardForTarget =
 				existingMatchBoard.length === PLAYER_BOARD_SIZE
 					? existingMatchBoard
-					: isSwitchingToAnotherParticipant
-						? generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards)
-						: isCurrentDraftCompleteAndValid
-							? [...draftSelectedCardIds]
-							: generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
+					: isTransferringFromUnauth && isGuestCacheCompleteAndValid
+						? [...guestSelectedCardIds]
+						: generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
 
 			const initialMarkedForTarget = Array.isArray(existingMatch?.markedCardIds)
 				? [...existingMatch.markedCardIds]
-				: isSwitchingToAnotherParticipant
-					? []
-					: draftMarkedCardIds.filter((id) => initialBoardForTarget.includes(id));
+				: isTransferringFromUnauth
+					? guestMarkedCardIds.filter((id) => initialBoardForTarget.includes(id))
+					: [];
 
 			const response = await fetch('/api/bingo/participant', {
 				method: 'POST',
@@ -730,7 +999,9 @@
 				body: JSON.stringify({
 					action: dialogMode === 'reaccess' ? 'reaccess' : 'register',
 					sessionId: snapshot.sessionId,
+					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					thresholdDistanceMeters: snapshot.session?.thresholdDistanceMeters ?? 1550,
 					playerId:
 						dialogMode === 'reaccess'
 							? (existingMatch?.playerId ?? null)
@@ -808,11 +1079,11 @@
 						? [...payload.result.markedCardIds]
 						: [...initialMarkedForTarget];
 
-			// Atualiza o participante conectado e as listas reativas ANTES de emitir no dbInstance
+			// Atualiza o participante conectado e a cartela autenticada da sessão ANTES de emitir no dbInstance
 			lastSyncedPlayerId = payload.playerId;
 			lastSyncedBoardSignature = resolvedBoardIds.join(',');
-			draftSelectedCardIds = [...resolvedBoardIds];
-			draftMarkedCardIds = [...resolvedMarkedIds];
+			authSelectedCardIds = [...resolvedBoardIds];
+			authMarkedCardIds = [...resolvedMarkedIds];
 
 			persistConnectedParticipant(snapshot.sessionId, {
 				playerId: payload.playerId,
@@ -827,7 +1098,7 @@
 					null
 			});
 
-			// Sincroniza com a instância local/Firestore do cliente (inclusive em pré-lobby)
+			// Sincroniza com a instância local/Firestore do cliente
 			// Para alteração de participante avulso existente (CHECKPOINT 4.3), só efetiva no banco
 			// se chkIndivEntryDiff(oldIndivName, newIndivName) retornar exclusivamente ['id', 'name'].
 			if (isRenamingExistingIndividual) {
@@ -886,6 +1157,13 @@
 				});
 			}
 
+			// Consome e limpa o cache sem autenticação após transferi-lo para a sessão autenticada,
+			// impedindo vazamento para outras sessões futuras.
+			const transferredCachedBoard = isTransferringFromUnauth && existingMatchBoard.length !== PLAYER_BOARD_SIZE;
+			if (transferredCachedBoard) {
+				clearGuestBoardCache(snapshot.cards);
+			}
+
 			if (isRenamingExistingIndividual) {
 				customParticipantName = payload.playerName;
 				newCustomParticipantName = '';
@@ -897,7 +1175,9 @@
 			showFeedback(
 				dialogMode === 'reaccess'
 					? `Cartela de '${payload.playerName}' reacessada com sucesso via autenticação criptografada!`
-					: `Participante '${payload.playerName}' autenticado e criptografado no backend com sucesso!`,
+					: transferredCachedBoard
+						? `Participante '${payload.playerName}' autenticado e cartela em cache transferida para a sessão '${snapshot.sessionId}'!`
+						: `Participante '${payload.playerName}' autenticado e criptografado no backend com sucesso!`,
 				'success'
 			);
 		} catch (err) {
@@ -908,10 +1188,10 @@
 	}
 
 	async function syncDraftBoardToDatabaseIfComplete(
-		cardsToSync = draftSelectedCardIds,
-		marksToSync = draftMarkedCardIds
+		cardsToSync = authSelectedCardIds,
+		marksToSync = authMarkedCardIds
 	) {
-		if (!dbInstance || !connectedParticipant || nameIsLockedBySession) return;
+		if (isSessionUnavailable || !dbInstance || !connectedParticipant || nameIsLockedBySession) return;
 		if (!Array.isArray(cardsToSync) || cardsToSync.length !== PLAYER_BOARD_SIZE) return;
 		const validation = validateCardSelection(cardsToSync, snapshot.cards);
 		if (!validation.valid) return;
@@ -943,6 +1223,8 @@
 				body: JSON.stringify({
 					action: 'update_board',
 					sessionId: snapshot.sessionId,
+					sessionInitialized: snapshot.initialized,
+					sessionStatus: currentSessionStatus,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
 					selectedCardIds: sortedCards,
@@ -955,7 +1237,18 @@
 	}
 
 	function handleToggleDraftCard(cardId) {
-		if (nameIsLockedBySession) {
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+				),
+				'error'
+			);
+			return;
+		}
+
+		if (isViewingAuthenticatedBoard && nameIsLockedBySession) {
 			showFeedback(
 				'A seleção das 10 cartas da cartela não pode ser alterada após a sessão entrar no estado "live". Clique nas cartas da sua cartela para marcá-las!',
 				'info'
@@ -963,7 +1256,8 @@
 			return;
 		}
 
-		const nextSet = new Set(draftSelectedCardIds);
+		const currentList = isViewingAuthenticatedBoard ? authSelectedCardIds : guestSelectedCardIds;
+		const nextSet = new Set(currentList);
 		let wasRemoved = false;
 		if (nextSet.has(cardId)) {
 			nextSet.delete(cardId);
@@ -980,11 +1274,23 @@
 		}
 
 		const nextSelected = Array.from(nextSet).sort((a, b) => a - b);
-		draftSelectedCardIds = nextSelected;
 
-		if (wasRemoved && draftMarkedCardIds.includes(cardId)) {
-			const nextMarked = draftMarkedCardIds.filter((id) => id !== cardId);
-			draftMarkedCardIds = nextMarked;
+		if (!isViewingAuthenticatedBoard) {
+			guestSelectedCardIds = nextSelected;
+			const nextMarked = wasRemoved
+				? guestMarkedCardIds.filter((id) => id !== cardId)
+				: guestMarkedCardIds;
+			guestMarkedCardIds = nextMarked;
+			hasGuestCacheDraft = true;
+			saveGuestBoardCache(nextSelected, nextMarked);
+			return;
+		}
+
+		authSelectedCardIds = nextSelected;
+
+		if (wasRemoved && authMarkedCardIds.includes(cardId)) {
+			const nextMarked = authMarkedCardIds.filter((id) => id !== cardId);
+			authMarkedCardIds = nextMarked;
 			if (dbInstance && connectedParticipant && currentPlayerRecord) {
 				dbInstance
 					.updatePlayerMarkedCards({
@@ -996,24 +1302,51 @@
 		}
 
 		if (nextSelected.length === PLAYER_BOARD_SIZE && connectedParticipant) {
-			syncDraftBoardToDatabaseIfComplete(nextSelected, draftMarkedCardIds);
+			syncDraftBoardToDatabaseIfComplete(nextSelected, authMarkedCardIds);
 		}
 	}
 
 	function handleRandomizeDraftBoard() {
-		if (nameIsLockedBySession) return;
-		const nextSelected = generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
-		const nextMarked = draftMarkedCardIds.filter((id) => nextSelected.includes(id));
-		draftSelectedCardIds = nextSelected;
-		draftMarkedCardIds = nextMarked;
-
-		if (connectedParticipant) {
-			syncDraftBoardToDatabaseIfComplete(nextSelected, nextMarked);
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+				),
+				'error'
+			);
+			return;
 		}
+		if (isViewingAuthenticatedBoard && nameIsLockedBySession) return;
+
+		const nextSelected = generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
+		if (!isViewingAuthenticatedBoard) {
+			const nextMarked = guestMarkedCardIds.filter((id) => nextSelected.includes(id));
+			guestSelectedCardIds = nextSelected;
+			guestMarkedCardIds = nextMarked;
+			hasGuestCacheDraft = true;
+			saveGuestBoardCache(nextSelected, nextMarked);
+			return;
+		}
+
+		const nextMarked = authMarkedCardIds.filter((id) => nextSelected.includes(id));
+		authSelectedCardIds = nextSelected;
+		authMarkedCardIds = nextMarked;
+		syncDraftBoardToDatabaseIfComplete(nextSelected, nextMarked);
 	}
 
 	async function handleSaveMountedBoard() {
 		if (!dbInstance) return;
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+				),
+				'error'
+			);
+			return;
+		}
 		if (!connectedParticipant) {
 			openIdentityModal('register');
 			return;
@@ -1025,15 +1358,15 @@
 			);
 			return;
 		}
-		if (draftSelectedCardIds.length !== PLAYER_BOARD_SIZE || !draftSelectionValidation.valid) {
+		if (authSelectedCardIds.length !== PLAYER_BOARD_SIZE || !draftSelectionValidation.valid) {
 			showFeedback('Selecione exatamente 10 cartas sem conflitos de exclusão mútua.', 'error');
 			return;
 		}
 
 		busyAction = 'save_board';
 		try {
-			const sortedCards = [...draftSelectedCardIds].sort((a, b) => a - b);
-			const sortedMarks = draftMarkedCardIds.filter((id) => sortedCards.includes(id));
+			const sortedCards = [...authSelectedCardIds].sort((a, b) => a - b);
+			const sortedMarks = authMarkedCardIds.filter((id) => sortedCards.includes(id));
 			lastSyncedPlayerId = connectedParticipant.playerId;
 			lastSyncedBoardSignature = sortedCards.join(',');
 
@@ -1043,6 +1376,8 @@
 				body: JSON.stringify({
 					action: 'update_board',
 					sessionId: snapshot.sessionId,
+					sessionInitialized: snapshot.initialized,
+					sessionStatus: currentSessionStatus,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
 					selectedCardIds: sortedCards,
@@ -1075,28 +1410,48 @@
 
 	async function handleToggleManualMark(cardId) {
 		if (!dbInstance) return;
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+				),
+				'error'
+			);
+			return;
+		}
 
-		const nextMarkedSet = new Set(draftMarkedCardIds);
+		if (!isViewingAuthenticatedBoard) {
+			const nextMarkedSet = new Set(guestMarkedCardIds);
+			if (nextMarkedSet.has(cardId)) {
+				nextMarkedSet.delete(cardId);
+			} else {
+				nextMarkedSet.add(cardId);
+			}
+			const nextMarked = Array.from(nextMarkedSet).sort((a, b) => a - b);
+			guestMarkedCardIds = nextMarked;
+			hasGuestCacheDraft = true;
+			saveGuestBoardCache(guestSelectedCardIds, nextMarked);
+			return;
+		}
+
+		const nextMarkedSet = new Set(authMarkedCardIds);
 		if (nextMarkedSet.has(cardId)) {
 			nextMarkedSet.delete(cardId);
 		} else {
 			nextMarkedSet.add(cardId);
 		}
 		const nextMarked = Array.from(nextMarkedSet).sort((a, b) => a - b);
-		draftMarkedCardIds = nextMarked;
-
-		if (!connectedParticipant) {
-			return;
-		}
+		authMarkedCardIds = nextMarked;
 
 		busyAction = `mark_${cardId}`;
 		try {
 			if (!currentPlayerRecord) {
 				if (
-					draftSelectedCardIds.length === PLAYER_BOARD_SIZE &&
+					authSelectedCardIds.length === PLAYER_BOARD_SIZE &&
 					draftSelectionValidation.valid
 				) {
-					await syncDraftBoardToDatabaseIfComplete(draftSelectedCardIds, nextMarked);
+					await syncDraftBoardToDatabaseIfComplete(authSelectedCardIds, nextMarked);
 				}
 				return;
 			}
@@ -1112,6 +1467,8 @@
 				body: JSON.stringify({
 					action: 'toggle_mark',
 					sessionId: snapshot.sessionId,
+					sessionInitialized: snapshot.initialized,
+					sessionStatus: currentSessionStatus,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
 					cardId,
@@ -1126,6 +1483,16 @@
 	}
 
 	async function handleSeedPreviousSessionsDemo() {
+		if (isSessionUnavailable) {
+			showFeedback(
+				buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'itens do banco de dados'
+				),
+				'error'
+			);
+			return;
+		}
 		busyAction = 'seed_history';
 		try {
 			const demoSessions = [
@@ -1228,9 +1595,10 @@
 	function handleDisconnectParticipant() {
 		lastSyncedPlayerId = null;
 		lastSyncedBoardSignature = '';
+		authSelectedCardIds = [];
+		authMarkedCardIds = [];
 		persistConnectedParticipant(snapshot.sessionId, null);
-		draftSelectedCardIds = generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
-		draftMarkedCardIds = [];
+		hydrateGuestBoardFromCache(snapshot.cards);
 		showFeedback('Você desconectou sua sessão local. Use "Reacessar Cartela" com sua passphrase quando quiser voltar.', 'info');
 	}
 </script>
@@ -1252,19 +1620,35 @@
 		</div>
 
 		<div class="topbar-controls">
-			<label class="session-switcher">
-				<span>Sessão Ativa:</span>
-				<input
-					type="text"
-					bind:value={sessionId}
-					onchange={connectDatabase}
-					placeholder="default"
-				/>
-			</label>
+			<div class="session-switcher-group">
+				<label class="session-switcher {sessionValidationStatus === 'missing' ? 'session-missing' : ''}">
+					<span>Sessão Ativa:</span>
+					<input
+						type="text"
+						bind:value={sessionId}
+						onchange={() => validateSessionOnBlur({ notifyIfMissing: true })}
+						onblur={() => validateSessionOnBlur({ notifyIfMissing: true })}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') e.currentTarget.blur();
+						}}
+						placeholder="default"
+						aria-invalid={sessionValidationStatus === 'missing'}
+					/>
+				</label>
+				{#if sessionValidationStatus === 'missing'}
+					<span class="session-validation-tag missing" role="alert">
+						✕ Sessão inexistente — edições bloqueadas
+					</span>
+				{:else if hasPendingSessionChange || sessionValidationStatus === 'checking'}
+					<span class="session-validation-tag checking">
+						⏳ Validando existência ao sair do campo...
+					</span>
+				{/if}
+			</div>
 
-			<div class="status-pill status-{currentSessionStatus ?? 'uninitialized'}">
-				{#if !snapshot.initialized}
-					◌ AGUARDANDO CRIAÇÃO
+			<div class="status-pill status-{isSessionUnavailable ? 'uninitialized' : (currentSessionStatus ?? 'uninitialized')}">
+				{#if isSessionUnavailable}
+					◌ SESSÃO INEXISTENTE / AGUARDANDO CRIAÇÃO
 				{:else if currentSessionStatus === SESSION_STATUS.CREATED}
 					◌ CRIADA (PRÉ-LOBBY)
 				{:else if currentSessionStatus === SESSION_STATUS.LOBBY}
@@ -1308,7 +1692,7 @@
 		</div>
 
 		<div class="identity-cluster">
-			{#if connectedParticipant}
+			{#if isViewingAuthenticatedBoard && connectedParticipant}
 				<div class="connected-badge">
 					<span class="type-tag">
 						{connectedParticipant.participantType === PARTICIPANT_TYPE.TEAM
@@ -1326,6 +1710,7 @@
 					<button
 						type="button"
 						class="btn btn-sm btn-secondary"
+						disabled={!canMutateDb}
 						onclick={() => openIdentityModal('register')}
 					>
 						✏️ Alterar Nome / Equipe
@@ -1334,6 +1719,7 @@
 				<button
 					type="button"
 					class="btn btn-sm btn-outline"
+					disabled={!canMutateDb}
 					onclick={() => openIdentityModal('reaccess')}
 				>
 					🔑 Trocar / Reacessar
@@ -1345,6 +1731,7 @@
 				<button
 					type="button"
 					class="btn btn-sm btn-primary"
+					disabled={!canMutateDb}
 					onclick={() => openIdentityModal('register')}
 				>
 					🔐 Ingressar / Cadastrar Equipe ou Usuário
@@ -1352,6 +1739,7 @@
 				<button
 					type="button"
 					class="btn btn-sm btn-secondary"
+					disabled={!canMutateDb}
 					onclick={() => openIdentityModal('reaccess')}
 				>
 					🔄 Reacessar Cartela com Passphrase
@@ -1411,24 +1799,17 @@
 	<!-- SPA VIEW 1: CICLO DA SESSÃO & MINHA CARTELA (REQUISITOS A, B, C, D, E, F) -->
 	<!-- ========================================================================= -->
 	{#if activeSpaView === 'session'}
-		{#if !snapshot.initialized}
+		{#if isSessionUnavailable}
 			<!-- ESTÁGIO A: ESPERA POR CRIAÇÃO DA PRÓXIMA SESSÃO -->
 			<section class="card-panel waiting-creation-panel">
 				<div class="waiting-icon">⏳</div>
-				<h3>Espera ativa pela criação da próxima sessão (<code>bingo/{snapshot.sessionId}</code>)</h3>
+				<h3>Espera ativa pela criação da sessão (<code>bingo/{normalizedSessionInput}</code>)</h3>
 				<p>
-					Você está conectado ao monitor em tempo real da sessão <strong>{snapshot.sessionId}</strong>.
-					Assim que o administrador inicializar a sessão e ela receber o estado <code>"lobby"</code>,
-					esta tela liberará automaticamente a montagem e confirmação da sua cartela.
+					A sessão <strong>{normalizedSessionInput}</strong> ainda não foi criada pelo administrador.
+					Enquanto o campo <strong>Sessão Ativa</strong> apontar para uma sessão inexistente,
+					alterações na cartela em cache e no banco de dados permanecem bloqueadas.
 				</p>
 				<div class="waiting-actions">
-					<button
-						type="button"
-						class="btn btn-primary"
-						onclick={() => openIdentityModal('register')}
-					>
-						🔐 Pré-configurar Identidade & Passphrase
-					</button>
 					<button
 						type="button"
 						class="btn btn-secondary"
@@ -1472,18 +1853,27 @@
 		<div class="main-session-grid">
 			<!-- COLUNA ESQUERDA: MONTAGEM, MARCAÇÃO E SITUAÇÃO ATUAL DA CARTELA DO PARTICIPANTE -->
 			<div class="board-column">
-				{#if !connectedParticipant}
+				{#if !isViewingAuthenticatedBoard}
 					<section class="card-panel auth-prompt-card">
 						<h3>🔐 Identifique sua Equipe ou Participação Avulsa</h3>
 						<p>
-							Para montar, marcar, reacessar e consultar sua cartela em qualquer momento posterior à
-							criação da sessão, forneça seu nome de equipe/usuário e sua <strong>passphrase</strong>
-							(criptografados no backend com <code>AES-256-GCM</code> + <code>scrypt</code>).
+							{#if isSessionUnavailable}
+								{sessionValidationMsg ||
+									buildMissingSessionErrorMsg(
+										normalizedSessionInput,
+										'a cartela em cache ou itens do banco de dados'
+									)}
+							{:else}
+								Você está montando sua <strong>cartela temporária em cache</strong> (sem autenticação).
+								Ao autenticar-se nesta sessão ou em outra sessão existente, sua seleção e marcações do
+								cache serão transferidas para sua participação autenticada.
+							{/if}
 						</p>
 						<div class="auth-prompt-buttons">
 							<button
 								type="button"
 								class="btn btn-primary"
+								disabled={!canMutateDb}
 								onclick={() => openIdentityModal('register')}
 							>
 								➕ Cadastrar Equipe / Participante Avulso
@@ -1491,6 +1881,7 @@
 							<button
 								type="button"
 								class="btn btn-secondary"
+								disabled={!canMutateDb}
 								onclick={() => openIdentityModal('reaccess')}
 							>
 								🔑 Já tenho Cartela — Reacessar com Passphrase
@@ -1504,15 +1895,26 @@
 					<div class="panel-header">
 						<div>
 							<h2>
-								{#if !nameIsLockedBySession}
-									🛠️ Montagem e Marcação da Sua Cartela ({draftSelectedCardIds.length} / {PLAYER_BOARD_SIZE} escolhidos)
+								{#if isSessionUnavailable}
+									🔒 Cartela Bloqueada — Sessão Inexistente (<code>{normalizedSessionInput}</code>)
+								{:else if !isViewingAuthenticatedBoard}
+									📦 Cartela Temporária em Cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE} escolhidos)
+								{:else if canEditBoardSelection}
+									🛠️ Montagem e Marcação da Sua Cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE} escolhidos)
 								{:else}
 									🎯 Sua Cartela em Tempo Real — {connectedParticipant?.playerName ?? 'Visitante'}
 								{/if}
 							</h2>
 							<p class="panel-desc">
-								{#if !nameIsLockedBySession}
-									Enquanto a sessão está em <code>"{currentSessionStatus ?? 'espera'}"</code> (antes de
+								{#if isSessionUnavailable}
+									Nenhuma edição na cartela em cache nem gravação no banco é permitida até você informar
+									uma sessão já criada no campo <strong>Sessão Ativa</strong> (validado ao sair do campo).
+								{:else if !isViewingAuthenticatedBoard}
+									Cartela salva em cache independente de autenticação (mesmo com a sessão atual em
+									<code>"{currentSessionStatus}"</code>). Ela será transferida somente quando você se
+									autenticar em uma sessão existente.
+								{:else if canEditBoardSelection}
+									Enquanto a sessão está em <code>"{currentSessionStatus}"</code> (antes de
 									<code>"live"</code>), escolha seus 10 cards e salve sua cartela. Você também já pode
 									marcar/consultar qualquer card.
 								{:else}
@@ -1523,11 +1925,12 @@
 							</p>
 						</div>
 
-						{#if !nameIsLockedBySession}
+						{#if canEditBoardSelection}
 							<div class="board-builder-actions">
 								<button
 									type="button"
 									class="btn btn-sm btn-outline"
+									disabled={!canEditBoardSelection}
 									onclick={handleRandomizeDraftBoard}
 								>
 									🎲 Sortear 10 Cartas Válidas
@@ -1536,15 +1939,33 @@
 									type="button"
 									class="btn btn-sm btn-primary"
 									disabled={busyAction !== '' ||
-										draftSelectedCardIds.length !== PLAYER_BOARD_SIZE ||
+										!canMutateDb ||
+										activeSelectedCardIds.length !== PLAYER_BOARD_SIZE ||
 										!draftSelectionValidation.valid}
 									onclick={handleSaveMountedBoard}
 								>
-									💾 Salvar Cartela no Banco
+									{isViewingAuthenticatedBoard
+										? '💾 Salvar Cartela no Banco'
+										: '🔐 Autenticar e Transferir Cartela'}
 								</button>
 							</div>
 						{/if}
 					</div>
+
+					{#if isSessionUnavailable}
+						<div class="conflict-alert" role="alert">
+							🔒 {sessionValidationMsg ||
+								buildMissingSessionErrorMsg(
+									normalizedSessionInput,
+									'a cartela em cache ou itens do banco de dados'
+								)}
+						</div>
+					{:else if !isViewingAuthenticatedBoard && hasGuestCacheDraft}
+						<div class="cache-info-banner">
+							📦 Cartela temporária salva em cache local. Autentique-se nesta sessão ou troque para outra
+							sessão existente e autentique-se para transferir esta cartela.
+						</div>
+					{/if}
 
 					<!-- MÉTRICAS SITUACIONAIS EXIGIDAS NO REQUISITO E -->
 					<div class="situational-metrics-grid">
@@ -1574,7 +1995,7 @@
 						</div>
 					</div>
 
-					{#if !draftSelectionValidation.valid && !nameIsLockedBySession}
+					{#if !draftSelectionValidation.valid && canEditBoardSelection}
 						<div class="conflict-alert">
 							⚠️ Conflito de exclusão mútua (<code>cardexcludes</code>) entre os cards:
 							{draftSelectionValidation.conflicts.map(([a, b]) => `#${a} vs #${b}`).join(', ')}.
@@ -1622,16 +2043,17 @@
 										<button
 											type="button"
 											class="btn btn-sm {card.isMarked ? 'btn-marked-active' : 'btn-outline'}"
-											disabled={busyAction !== ''}
+											disabled={busyAction !== '' || !canToggleCardMarks}
 											onclick={() => handleToggleManualMark(card.id)}
 										>
 											{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
 										</button>
 
-										{#if !nameIsLockedBySession}
+										{#if canEditBoardSelection}
 											<button
 												type="button"
 												class="btn btn-sm btn-ghost"
+												disabled={!canEditBoardSelection}
 												onclick={() => handleToggleDraftCard(card.id)}
 											>
 												✕ Remover da Cartela
@@ -1650,8 +2072,10 @@
 								🚫 Cards Não Selecionados na Sua Cartela ({situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS - PLAYER_BOARD_SIZE})
 							</h3>
 							<small>
-								{#if !nameIsLockedBySession}
-									Clique em "+ Incluir na Cartela" caso queira substituir um card antes do início ("live").
+								{#if canEditBoardSelection}
+									Clique em "+ Incluir na Cartela" caso queira substituir um card.
+								{:else if isSessionUnavailable}
+									Edições bloqueadas enquanto a sessão selecionada não existir.
 								{:else}
 									Exibindo quais eventos fora da sua cartela se concretizaram ou não durante a sessão.
 								{/if}
@@ -1675,11 +2099,12 @@
 
 									<p class="card-description">{card.guireptext}</p>
 
-									{#if !nameIsLockedBySession}
+									{#if canEditBoardSelection}
 										<div class="card-actions-row">
 											<button
 												type="button"
 												class="btn btn-sm btn-outline"
+												disabled={!canEditBoardSelection}
 												onclick={() => handleToggleDraftCard(card.id)}
 											>
 												+ Incluir na Cartela
@@ -1769,7 +2194,7 @@
 							<button
 								type="button"
 								class="btn btn-sm btn-secondary"
-								disabled={busyAction !== ''}
+								disabled={busyAction !== '' || !canMutateDb}
 								onclick={handleSeedPreviousSessionsDemo}
 							>
 								🧪 Carregar 2 Sessões Anteriores de Demonstração
@@ -1917,7 +2342,7 @@
 					<button
 						type="button"
 						class="btn btn-sm btn-secondary"
-						disabled={busyAction !== ''}
+						disabled={busyAction !== '' || !canMutateDb}
 						onclick={handleSeedPreviousSessionsDemo}
 					>
 						🧪 Popular 2 Sessões Anteriores de Demonstração
@@ -2385,6 +2810,13 @@
 		flex-wrap: wrap;
 	}
 
+	.session-switcher-group {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 0.25rem;
+	}
+
 	.session-switcher {
 		display: inline-flex;
 		align-items: center;
@@ -2401,6 +2833,33 @@
 		padding: 0.35rem 0.6rem;
 		border-radius: 6px;
 		font-size: 0.82rem;
+	}
+
+	.session-switcher.session-missing input {
+		border-color: #ef4444;
+		box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35);
+	}
+
+	.session-validation-tag {
+		font-size: 0.72rem;
+		font-weight: 600;
+	}
+
+	.session-validation-tag.missing {
+		color: #fca5a5;
+	}
+
+	.session-validation-tag.checking {
+		color: #93c5fd;
+	}
+
+	.cache-info-banner {
+		background: rgba(56, 189, 248, 0.14);
+		border: 1px solid rgba(56, 189, 248, 0.45);
+		color: #bae6fd;
+		padding: 0.7rem 1rem;
+		border-radius: 8px;
+		font-size: 0.84rem;
 	}
 
 	.status-pill {

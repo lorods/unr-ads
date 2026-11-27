@@ -192,6 +192,64 @@ function listKnownLocalSessionIds() {
 	return Array.from(ids);
 }
 
+/**
+ * Constrói a mensagem padronizada de erro quando uma operação tenta alterar dados
+ * de uma sessão que ainda não foi criada (inexistente).
+ *
+ * @param {string} sessionId
+ * @param {string} [target='itens do banco de dados']
+ * @returns {string}
+ */
+export function buildMissingSessionErrorMsg(sessionId, target = 'itens do banco de dados') {
+	return `Sessão '${sessionId}' não encontrada (inexistente). Não é possível alterar ${target} enquanto a sessão não for criada.`;
+}
+
+function peekLocalSessionStore(sessionId) {
+	if (typeof window !== 'undefined' && window.localStorage) {
+		try {
+			const raw = window.localStorage.getItem(getStorageKey(sessionId));
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (parsed.session?.status === 'live') {
+					parsed.session.status = SESSION_STATUS.LIVE;
+				}
+				if (parsed.session) {
+					const restored = {
+						session: parsed.session,
+						carding: new Map(parsed.carding ?? []),
+						results: new Map(parsed.results ?? []),
+						scores: new Map(parsed.scores ?? []),
+						logs: Array.isArray(parsed.logs) ? parsed.logs : []
+					};
+					localSessionsStore.set(sessionId, restored);
+					return {
+						exists: true,
+						sessionId,
+						status: normalizeSessionStatus(parsed.session.status) ?? parsed.session.status,
+						session: parsed.session
+					};
+				}
+			}
+			// Se não existe no localStorage do navegador, remove eventual estado obsoleto em memória
+			localSessionsStore.delete(sessionId);
+			return { exists: false, sessionId, status: null, session: null };
+		} catch {
+			return { exists: false, sessionId, status: null, session: null };
+		}
+	}
+
+	const existing = localSessionsStore.get(sessionId);
+	if (existing?.session) {
+		return {
+			exists: true,
+			sessionId,
+			status: normalizeSessionStatus(existing.session.status) ?? existing.session.status,
+			session: existing.session
+		};
+	}
+	return { exists: false, sessionId, status: null, session: null };
+}
+
 function getOrCreateLocalSessionStore(sessionId) {
 	if (!localSessionsStore.has(sessionId)) {
 		let restored = null;
@@ -234,7 +292,7 @@ function persistLocalSessionStore(sessionId) {
 	const store = localSessionsStore.get(sessionId);
 	if (!store) return;
 
-	if (typeof window !== 'undefined' && window.localStorage) {
+	if (typeof window !== 'undefined' && window.localStorage && store.session) {
 		try {
 			const serialized = JSON.stringify({
 				session: store.session,
@@ -244,9 +302,7 @@ function persistLocalSessionStore(sessionId) {
 				logs: store.logs
 			});
 			window.localStorage.setItem(getStorageKey(sessionId), serialized);
-			if (store.session) {
-				registerSessionIdInLocalIndex(sessionId);
-			}
+			registerSessionIdInLocalIndex(sessionId);
 		} catch {
 			// Ignora erro de quota ou serialização
 		}
@@ -691,6 +747,78 @@ export class BingoDatabase {
 	}
 
 	/**
+	 * Verifica sem criar registros colaterais se o documento da sessão `bingo/{sessionId}` existe.
+	 *
+	 * @returns {Promise<{ exists: boolean, sessionId: string, status: string | null, session: object | null }>}
+	 */
+	async checkSessionExists() {
+		if (this.useLocalFallback) {
+			return peekLocalSessionStore(this.sessionId);
+		}
+
+		const sessionSnap = await getDoc(this.sessionRef);
+		if (!sessionSnap.exists()) {
+			return {
+				exists: false,
+				sessionId: this.sessionId,
+				status: null,
+				session: null
+			};
+		}
+		const raw = sessionSnap.data();
+		const normalizedStatus = normalizeSessionStatus(raw?.status) ?? raw?.status ?? null;
+		return {
+			exists: true,
+			sessionId: this.sessionId,
+			status: normalizedStatus,
+			session: { ...raw, status: normalizedStatus }
+		};
+	}
+
+	/**
+	 * Hidrata silenciosamente os metadados de uma sessão no fallback em memória do servidor Node
+	 * quando a sessão já foi validada como existente no cliente local.
+	 *
+	 * @param {{ status?: string, thresholdDistanceMeters?: number, occurringEventIds?: number[] }} [meta]
+	 */
+	hydrateLocalFallbackSession({
+		status = SESSION_STATUS.LOBBY,
+		thresholdDistanceMeters = 1550,
+		occurringEventIds = []
+	} = {}) {
+		if (!this.useLocalFallback) return;
+		const store = getOrCreateLocalSessionStore(this.sessionId);
+		const normalizedStatus = normalizeSessionStatus(status) ?? SESSION_STATUS.LOBBY;
+		const nowIso = new Date().toISOString();
+		if (!store.session) {
+			store.session = {
+				sessionId: this.sessionId,
+				thresholdDistanceMeters,
+				status: normalizedStatus,
+				occurringEventIds: Array.isArray(occurringEventIds) ? [...occurringEventIds] : [],
+				registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({ ...t })),
+				createdAt: nowIso,
+				updatedAt: nowIso
+			};
+		} else {
+			store.session = {
+				...store.session,
+				status: normalizedStatus
+			};
+		}
+		if (store.carding.size === 0) {
+			for (const card of getBingoCardsSeed(thresholdDistanceMeters)) {
+				store.carding.set(card.id, {
+					id: card.id,
+					alias: card.alias,
+					guireptext: card.guireptext,
+					cardexcludes: [...card.cardexcludes]
+				});
+			}
+		}
+	}
+
+	/**
 	 * Ativa a sessão para o estado `'lobby'` (transição de `'created'` -> `'lobby'`, ou reabertura do lobby).
 	 */
 	async activateLobby() {
@@ -764,6 +892,10 @@ export class BingoDatabase {
 			: [];
 
 		if (this.useLocalFallback) {
+			const existence = peekLocalSessionStore(this.sessionId);
+			if (!existence.exists) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId));
+			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
 			const existingPlayer = store.results.get(playerId);
 			const currentStatus = store.session?.status ?? null;
@@ -899,7 +1031,11 @@ export class BingoDatabase {
 			enforceOriginality ? getDocs(this.resultsColRef) : Promise.resolve(null)
 		]);
 
-		const currentStatus = sessionSnap.exists() ? sessionSnap.data().status : null;
+		if (!sessionSnap.exists()) {
+			throw new Error(buildMissingSessionErrorMsg(this.sessionId));
+		}
+
+		const currentStatus = sessionSnap.data().status;
 
 		if (enforceOriginality && participantType === PARTICIPANT_TYPE.INDIVIDUAL) {
 			const existingDocs = existingResultsSnap
@@ -1041,6 +1177,10 @@ export class BingoDatabase {
 	 */
 	async updatePlayerBoard({ playerId, selectedCardIds }) {
 		if (this.useLocalFallback) {
+			const existence = peekLocalSessionStore(this.sessionId);
+			if (!existence.exists) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'a cartela'));
+			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
 			const existing = store.results.get(playerId);
 			if (!existing) {
@@ -1067,11 +1207,15 @@ export class BingoDatabase {
 			getDoc(this.resultDocRef(playerId))
 		]);
 
+		if (!sessionSnap.exists()) {
+			throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'a cartela'));
+		}
+
 		if (!playerSnap.exists()) {
 			throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 		}
 
-		const status = sessionSnap.exists() ? sessionSnap.data().status : null;
+		const status = sessionSnap.data().status;
 		if (isParticipantNameLocked(status)) {
 			throw new Error(
 				'A montagem da cartela não pode ser alterada após a sessão atingir o estado "live".'
@@ -1112,6 +1256,10 @@ export class BingoDatabase {
 		).sort((a, b) => a - b);
 
 		if (this.useLocalFallback) {
+			const existence = peekLocalSessionStore(this.sessionId);
+			if (!existence.exists) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
+			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
 			const existing = store.results.get(playerId);
 			if (!existing) {
@@ -1129,7 +1277,13 @@ export class BingoDatabase {
 			return updated;
 		}
 
-		const playerSnap = await getDoc(this.resultDocRef(playerId));
+		const [sessionSnap, playerSnap] = await Promise.all([
+			getDoc(this.sessionRef),
+			getDoc(this.resultDocRef(playerId))
+		]);
+		if (!sessionSnap.exists()) {
+			throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
+		}
 		if (!playerSnap.exists()) {
 			throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 		}
@@ -1161,6 +1315,10 @@ export class BingoDatabase {
 
 		let currentMarked = [];
 		if (this.useLocalFallback) {
+			const existence = peekLocalSessionStore(this.sessionId);
+			if (!existence.exists) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
+			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
 			const existing = store.results.get(playerId);
 			if (!existing) {
@@ -1168,7 +1326,13 @@ export class BingoDatabase {
 			}
 			currentMarked = Array.isArray(existing.markedCardIds) ? existing.markedCardIds : [];
 		} else {
-			const playerSnap = await getDoc(this.resultDocRef(playerId));
+			const [sessionSnap, playerSnap] = await Promise.all([
+				getDoc(this.sessionRef),
+				getDoc(this.resultDocRef(playerId))
+			]);
+			if (!sessionSnap.exists()) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
+			}
 			if (!playerSnap.exists()) {
 				throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 			}
@@ -1234,6 +1398,10 @@ export class BingoDatabase {
 				: playerId;
 
 		if (this.useLocalFallback) {
+			const existence = peekLocalSessionStore(this.sessionId);
+			if (!existence.exists) {
+				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'o nome de participação'));
+			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
 			const existing = store.results.get(playerId);
 			if (!existing) {
@@ -1316,7 +1484,11 @@ export class BingoDatabase {
 			getDoc(this.scoreDocRef(playerId))
 		]);
 
-		const status = sessionSnap.exists() ? sessionSnap.data().status : null;
+		if (!sessionSnap.exists()) {
+			throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'o nome de participação'));
+		}
+
+		const status = sessionSnap.data().status;
 		if (isParticipantNameLocked(status)) {
 			throw new Error(
 				'O nome de participação individual/da equipe não pode ser alterado após a sessão receber o estado "live".'
