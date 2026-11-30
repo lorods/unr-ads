@@ -123,6 +123,8 @@
 		snapshot.initialized ? (normalizeSessionStatus(snapshot.session?.status) ?? 'lobby') : null
 	);
 
+	let isSessionFinished = $derived(currentSessionStatus === SESSION_STATUS.FINISHED);
+
 	let nameIsLockedBySession = $derived(isParticipantNameLocked(currentSessionStatus));
 
 	let isViewingAuthenticatedBoard = $derived(
@@ -143,7 +145,8 @@
 		!isSessionUnavailable && (!isViewingAuthenticatedBoard || !nameIsLockedBySession)
 	);
 
-	let canToggleCardMarks = $derived(!isSessionUnavailable);
+	// Impede que o participante marque/desmarque cartas da cartela quando a sessão não existir ou após o encerramento da sessão ('finished').
+	let canToggleCardMarks = $derived(!isSessionUnavailable && !isSessionFinished);
 
 	let canMutateDb = $derived(!isSessionUnavailable);
 
@@ -989,7 +992,7 @@
 
 			const initialMarkedForTarget = Array.isArray(existingMatch?.markedCardIds)
 				? [...existingMatch.markedCardIds]
-				: isTransferringFromUnauth
+				: isTransferringFromUnauth && !isSessionFinished
 					? guestMarkedCardIds.filter((id) => initialBoardForTarget.includes(id))
 					: [];
 
@@ -1420,6 +1423,13 @@
 			);
 			return;
 		}
+		if (isSessionFinished) {
+			showFeedback(
+				'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").',
+				'error'
+			);
+			return;
+		}
 
 		if (!isViewingAuthenticatedBoard) {
 			const nextMarkedSet = new Set(guestMarkedCardIds);
@@ -1435,6 +1445,7 @@
 			return;
 		}
 
+		const prevMarked = [...authMarkedCardIds];
 		const nextMarkedSet = new Set(authMarkedCardIds);
 		if (nextMarkedSet.has(cardId)) {
 			nextMarkedSet.delete(cardId);
@@ -1476,6 +1487,7 @@
 				})
 			}).catch(() => {});
 		} catch (err) {
+			authMarkedCardIds = prevMarked;
 			showFeedback(`Erro ao atualizar marcação da carta #${cardId}: ${err.message}`, 'error');
 		} finally {
 			busyAction = '';
@@ -1917,6 +1929,10 @@
 									Enquanto a sessão está em <code>"{currentSessionStatus}"</code> (antes de
 									<code>"live"</code>), escolha seus 10 cards e salve sua cartela. Você também já pode
 									marcar/consultar qualquer card.
+								{:else if isSessionFinished}
+									Sessão encerrada (<code>"finished"</code>): a marcação de cartas na cartela está
+									bloqueada. Confira abaixo quais cards escolhidos, marcados e não marcados se
+									concretizaram.
 								{:else}
 									Sessão em estado <code>"{currentSessionStatus}"</code>: clique em qualquer um dos seus
 									10 cards escolhidos abaixo para <strong>marcar ou desmarcar manualmente</strong> e
@@ -2010,7 +2026,11 @@
 								✅ Seus Cards Escolhidos na Cartela ({situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE})
 							</h3>
 							<small>
-								Clique em "✅ Marcar / Desmarcar" para registrar sua marcação manual na cartela.
+								{#if isSessionFinished}
+									Sessão encerrada ("finished") — a marcação de cartas na cartela não é mais permitida.
+								{:else}
+									Clique em "✅ Marcar / Desmarcar" para registrar sua marcação manual na cartela.
+								{/if}
 							</small>
 						</div>
 
@@ -2046,7 +2066,13 @@
 											disabled={busyAction !== '' || !canToggleCardMarks}
 											onclick={() => handleToggleManualMark(card.id)}
 										>
-											{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
+											{#if isSessionFinished}
+												{card.isMarked
+													? '🔒 Marcado por Você (Sessão Encerrada)'
+													: '🔒 Sessão Encerrada (Marcação Bloqueada)'}
+											{:else}
+												{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
+											{/if}
 										</button>
 
 										{#if canEditBoardSelection}

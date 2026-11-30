@@ -784,7 +784,7 @@ export class BingoDatabase {
 	hydrateLocalFallbackSession({
 		status = SESSION_STATUS.LOBBY,
 		thresholdDistanceMeters = 1550,
-		occurringEventIds = []
+		occurringEventIds
 	} = {}) {
 		if (!this.useLocalFallback) return;
 		const store = getOrCreateLocalSessionStore(this.sessionId);
@@ -803,7 +803,10 @@ export class BingoDatabase {
 		} else {
 			store.session = {
 				...store.session,
-				status: normalizedStatus
+				status: normalizedStatus,
+				...(Array.isArray(occurringEventIds)
+					? { occurringEventIds: [...occurringEventIds] }
+					: {})
 			};
 		}
 		if (store.carding.size === 0) {
@@ -1236,7 +1239,7 @@ export class BingoDatabase {
 
 	/**
 	 * Atualiza as marcações manuais (`markedCardIds`) da cartela de um participante
-	 * (CHECKPOINT 4e: permite marcar, reacessar e consultar a qualquer momento posterior à criação).
+	 * (permitido enquanto a sessão não estiver encerrada — status diferente de `'finished'`).
 	 *
 	 * @param {object} params
 	 * @param {string} params.playerId
@@ -1261,6 +1264,11 @@ export class BingoDatabase {
 				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
 			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
+			if (normalizeSessionStatus(store.session?.status) === SESSION_STATUS.FINISHED) {
+				throw new Error(
+					'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+				);
+			}
 			const existing = store.results.get(playerId);
 			if (!existing) {
 				throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
@@ -1284,6 +1292,11 @@ export class BingoDatabase {
 		if (!sessionSnap.exists()) {
 			throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
 		}
+		if (normalizeSessionStatus(sessionSnap.data()?.status) === SESSION_STATUS.FINISHED) {
+			throw new Error(
+				'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+			);
+		}
 		if (!playerSnap.exists()) {
 			throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 		}
@@ -1302,7 +1315,8 @@ export class BingoDatabase {
 	}
 
 	/**
-	 * Alterna a marcação manual de uma carta específica (`cardId`) para o participante.
+	 * Alterna a marcação manual de uma carta específica (`cardId`) para o participante
+	 * (bloqueado após o encerramento da sessão — status `'finished'`).
 	 *
 	 * @param {object} params
 	 * @param {string} params.playerId
@@ -1320,6 +1334,11 @@ export class BingoDatabase {
 				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
 			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
+			if (normalizeSessionStatus(store.session?.status) === SESSION_STATUS.FINISHED) {
+				throw new Error(
+					'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+				);
+			}
 			const existing = store.results.get(playerId);
 			if (!existing) {
 				throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
@@ -1332,6 +1351,11 @@ export class BingoDatabase {
 			]);
 			if (!sessionSnap.exists()) {
 				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
+			}
+			if (normalizeSessionStatus(sessionSnap.data()?.status) === SESSION_STATUS.FINISHED) {
+				throw new Error(
+					'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+				);
 			}
 			if (!playerSnap.exists()) {
 				throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);

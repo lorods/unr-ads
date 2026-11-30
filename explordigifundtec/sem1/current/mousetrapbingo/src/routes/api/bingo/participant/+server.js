@@ -6,9 +6,11 @@ import {
 	PARTICIPATION_CREDIT_DISCLAIMER,
 	PLAYER_BOARD_SIZE,
 	REGISTERED_TOURNAMENT_TEAMS,
+	SESSION_STATUS,
 	buildMissingSessionErrorMsg,
 	createBingoDatabase,
-	extractBoardSelectionFromStates
+	extractBoardSelectionFromStates,
+	normalizeSessionStatus
 } from '$lib/db/bingoDatabase.js';
 import { generateValidCardSelection, validateCardSelection } from '$lib/db/cardingSeed.js';
 import {
@@ -144,7 +146,7 @@ export async function POST({ request }) {
 		);
 	}
 
-	if (db.useLocalFallback && !existence.exists && isLocalClientConfirmedSession) {
+	if (db.useLocalFallback && isLocalClientConfirmedSession) {
 		db.hydrateLocalFallbackSession({
 			status: effectiveStatus,
 			thresholdDistanceMeters: Number(body?.thresholdDistanceMeters) || 1550
@@ -565,6 +567,20 @@ export async function POST({ request }) {
 		}
 
 		if (action === 'mark_cards') {
+			if (
+				normalizeSessionStatus(effectiveStatus) === SESSION_STATUS.FINISHED ||
+				normalizeSessionStatus(snapshot.session?.status) === SESSION_STATUS.FINISHED
+			) {
+				return json(
+					{
+						ok: false,
+						code: 'SESSION_FINISHED',
+						error:
+							'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+					},
+					{ status: 409 }
+				);
+			}
 			const updated = await db.updatePlayerMarkedCards({
 				playerId,
 				markedCardIds: body?.markedCardIds ?? []
@@ -574,6 +590,20 @@ export async function POST({ request }) {
 		}
 
 		if (action === 'toggle_mark') {
+			if (
+				normalizeSessionStatus(effectiveStatus) === SESSION_STATUS.FINISHED ||
+				normalizeSessionStatus(snapshot.session?.status) === SESSION_STATUS.FINISHED
+			) {
+				return json(
+					{
+						ok: false,
+						code: 'SESSION_FINISHED',
+						error:
+							'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
+					},
+					{ status: 409 }
+				);
+			}
 			const updated = await db.togglePlayerCardMark({
 				playerId,
 				cardId: Number(body?.cardId)
