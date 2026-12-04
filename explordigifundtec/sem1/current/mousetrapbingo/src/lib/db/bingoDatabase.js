@@ -204,6 +204,41 @@ export function buildMissingSessionErrorMsg(sessionId, target = 'itens do banco 
 	return `Sessão '${sessionId}' não encontrada (inexistente). Não é possível alterar ${target} enquanto a sessão não for criada.`;
 }
 
+function reconcileRestoredLocalStore(store) {
+	if (!store || !store.session) return store;
+	const occurringIds = Array.isArray(store.session.occurringEventIds)
+		? store.session.occurringEventIds
+		: [];
+	for (const [playerId, playerData] of store.results.entries()) {
+		const progress = computePlayerBoardProgress({
+			cardStates: playerData.cardStates,
+			selectedCardIds: playerData.selectedCardIds,
+			markedCardIds: playerData.markedCardIds ?? [],
+			occurringEventIds: occurringIds
+		});
+		const bingoClaimed = Boolean(playerData.bingoClaimed);
+		store.results.set(playerId, {
+			...playerData,
+			cardStates: progress.cardStates,
+			bingoClaimed
+		});
+		const prevScore = store.scores.get(playerId) ?? {};
+		store.scores.set(playerId, {
+			...prevScore,
+			playerId,
+			playerName: playerData.playerName ?? prevScore.playerName ?? playerId,
+			participantType:
+				playerData.participantType ?? prevScore.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
+			teamId: playerData.teamId ?? prevScore.teamId ?? null,
+			eventsMatchedSoFar: progress.eventsMatchedSoFar,
+			matchedCardIds: progress.matchedCardIds,
+			bingoClaimed: Boolean(prevScore.bingoClaimed || bingoClaimed),
+			updatedAt: prevScore.updatedAt ?? playerData.updatedAt ?? null
+		});
+	}
+	return store;
+}
+
 function peekLocalSessionStore(sessionId) {
 	if (typeof window !== 'undefined' && window.localStorage) {
 		try {
@@ -214,13 +249,13 @@ function peekLocalSessionStore(sessionId) {
 					parsed.session.status = SESSION_STATUS.LIVE;
 				}
 				if (parsed.session) {
-					const restored = {
+					const restored = reconcileRestoredLocalStore({
 						session: parsed.session,
 						carding: new Map(parsed.carding ?? []),
 						results: new Map(parsed.results ?? []),
 						scores: new Map(parsed.scores ?? []),
 						logs: Array.isArray(parsed.logs) ? parsed.logs : []
-					};
+					});
 					localSessionsStore.set(sessionId, restored);
 					return {
 						exists: true,
@@ -261,13 +296,13 @@ function getOrCreateLocalSessionStore(sessionId) {
 					if (parsed.session?.status === 'live') {
 						parsed.session.status = SESSION_STATUS.LIVE;
 					}
-					restored = {
+					restored = reconcileRestoredLocalStore({
 						session: parsed.session ?? null,
 						carding: new Map(parsed.carding ?? []),
 						results: new Map(parsed.results ?? []),
 						scores: new Map(parsed.scores ?? []),
 						logs: Array.isArray(parsed.logs) ? parsed.logs : []
-					};
+					});
 				}
 			} catch {
 				// Ignora falha de leitura de localStorage
@@ -378,6 +413,100 @@ export function extractBoardSelectionFromStates(cardStates) {
 		});
 	}
 	return { selectedCardIds, unselectedCardIds };
+}
+
+/**
+ * Calcula `cardStates`, `matchedCardIds` e `eventsMatchedSoFar` para a cartela de um participante
+ * com base nas cartas selecionadas na cartela, nas marcações feitas pelo participante e nas
+ * ocorrências registradas na sessão.
+ *
+ * @param {object} params
+ * @param {number[]} [params.cardStates]
+ * @param {number[]} [params.selectedCardIds]
+ * @param {Iterable<number>} [params.markedCardIds]
+ * @param {Iterable<number>} [params.occurringEventIds]
+ */
+export function computePlayerBoardProgress({
+	cardStates,
+	selectedCardIds,
+	markedCardIds = [],
+	occurringEventIds = []
+} = {}) {
+	let resolvedSelectedIds = [];
+	if (Array.isArray(cardStates) && cardStates.length === TOTAL_BINGO_CARDS) {
+		resolvedSelectedIds = extractBoardSelectionFromStates(cardStates).selectedCardIds;
+	} else if (Array.isArray(selectedCardIds)) {
+		resolvedSelectedIds = selectedCardIds
+			.filter((id) => Number.isInteger(id) && id >= 0 && id < TOTAL_BINGO_CARDS)
+			.sort((a, b) => a - b);
+	}
+
+	const selectedSet = new Set(resolvedSelectedIds);
+	const occurringSet = new Set(occurringEventIds ?? []);
+	const markedInBoardSet = new Set();
+	for (const id of markedCardIds ?? []) {
+		if (Number.isInteger(id) && selectedSet.has(id)) {
+			markedInBoardSet.add(id);
+		}
+	}
+
+	const nextCardStates = Array.from({ length: TOTAL_BINGO_CARDS }, (_, id) => {
+		if (!selectedSet.has(id)) return CARD_STATE.NOT_IN_BOARD;
+		return occurringSet.has(id) && markedInBoardSet.has(id)
+			? CARD_STATE.MATCHED
+			: CARD_STATE.UNMARKED;
+	});
+
+	const matchedCardIds = [];
+	for (let id = 0; id < nextCardStates.length; id += 1) {
+		if (nextCardStates[id] === CARD_STATE.MATCHED) {
+			matchedCardIds.push(id);
+		}
+	}
+
+	return {
+		selectedCardIds: resolvedSelectedIds,
+		markedInBoardIds: Array.from(markedInBoardSet).sort((a, b) => a - b),
+		cardStates: nextCardStates,
+		matchedCardIds,
+		eventsMatchedSoFar: matchedCardIds.length,
+		boardLength: selectedSet.size
+	};
+}
+
+/**
+ * Ordena entradas do placar decrescentemente pela pontuação validada (`eventsMatchedSoFar`),
+ * priorizando reivindicações de bingo (`bingoClaimed`) em caso de empate.
+ *
+ * @param {Array<object>} entries
+ */
+export function sortLeaderboardEntries(entries) {
+	return [...entries].sort((a, b) => {
+		const scoreDiff = (b.eventsMatchedSoFar ?? 0) - (a.eventsMatchedSoFar ?? 0);
+		if (scoreDiff !== 0) return scoreDiff;
+		const claimDiff = Number(Boolean(b.bingoClaimed)) - Number(Boolean(a.bingoClaimed));
+		if (claimDiff !== 0) return claimDiff;
+		return String(a.playerName ?? '').localeCompare(String(b.playerName ?? ''), 'pt-BR');
+	});
+}
+
+function resolveSessionWinners(leaderboard) {
+	if (!Array.isArray(leaderboard) || leaderboard.length === 0) return [];
+	const claimants = leaderboard.filter((entry) => Boolean(entry.bingoClaimed));
+	if (claimants.length > 0) return claimants;
+	const maxScore = leaderboard[0].eventsMatchedSoFar ?? 0;
+	if (maxScore <= 0) return [];
+	return leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore);
+}
+
+function resolveCompletedPlayers(leaderboard, sessionStatus) {
+	if (!Array.isArray(leaderboard) || leaderboard.length === 0) return [];
+	const isFinished = normalizeSessionStatus(sessionStatus) === SESSION_STATUS.FINISHED;
+	return leaderboard.filter(
+		(entry) =>
+			Boolean(entry.bingoClaimed) ||
+			(isFinished && (entry.eventsMatchedSoFar ?? 0) >= PLAYER_BOARD_SIZE)
+	);
 }
 
 /**
@@ -850,7 +979,7 @@ export class BingoDatabase {
 		selectedCardIds,
 		participantType = PARTICIPANT_TYPE.INDIVIDUAL,
 		teamId = null,
-		markedCardIds = [],
+		markedCardIds = undefined,
 		credentials = null,
 		enforceOriginality = false
 	}) {
@@ -884,7 +1013,8 @@ export class BingoDatabase {
 		const unselectedCardIds = Array.from({ length: TOTAL_BINGO_CARDS }, (_, id) => id).filter(
 			(id) => !selectedSet.has(id)
 		);
-		const cleanMarkedCardIds = Array.isArray(markedCardIds)
+		const hasExplicitMarkedCards = Array.isArray(markedCardIds);
+		const cleanMarkedCardIds = hasExplicitMarkedCards
 			? Array.from(
 				new Set(
 					markedCardIds.filter(
@@ -924,17 +1054,18 @@ export class BingoDatabase {
 				}
 			}
 
-			const occurringSet = new Set(store.session?.occurringEventIds ?? []);
-
-			const cardStates = initialCardStates.map((state, id) => {
-				if (state === CARD_STATE.NOT_IN_BOARD) return CARD_STATE.NOT_IN_BOARD;
-				return occurringSet.has(id) ? CARD_STATE.MATCHED : CARD_STATE.UNMARKED;
+			const effectiveMarkedIds = hasExplicitMarkedCards
+				? cleanMarkedCardIds
+				: (existingPlayer?.markedCardIds ?? []);
+			const progress = computePlayerBoardProgress({
+				selectedCardIds: sortedSelectedIds,
+				markedCardIds: effectiveMarkedIds,
+				occurringEventIds: store.session?.occurringEventIds ?? []
 			});
-
-			const matchedCardIds = cardStates.reduce((acc, state, id) => {
-				if (state === CARD_STATE.MATCHED) acc.push(id);
-				return acc;
-			}, []);
+			const bingoClaimed =
+				Boolean(existingPlayer?.bingoClaimed) &&
+				progress.boardLength === PLAYER_BOARD_SIZE &&
+				progress.eventsMatchedSoFar === progress.boardLength;
 
 			const nowIso = new Date().toISOString();
 			const resultPayload = {
@@ -944,11 +1075,9 @@ export class BingoDatabase {
 				teamId: teamId ?? null,
 				selectedCardIds: sortedSelectedIds,
 				unselectedCardIds,
-				markedCardIds:
-					cleanMarkedCardIds.length > 0
-						? cleanMarkedCardIds
-						: (existingPlayer?.markedCardIds ?? []),
-				cardStates,
+				markedCardIds: progress.markedInBoardIds,
+				cardStates: progress.cardStates,
+				bingoClaimed,
 				credentials: credentials ?? existingPlayer?.credentials ?? null,
 				nameLocked: isParticipantNameLocked(currentStatus),
 				updatedAt: nowIso
@@ -959,8 +1088,9 @@ export class BingoDatabase {
 				playerName,
 				participantType,
 				teamId: teamId ?? null,
-				eventsMatchedSoFar: matchedCardIds.length,
-				matchedCardIds,
+				eventsMatchedSoFar: progress.eventsMatchedSoFar,
+				matchedCardIds: progress.matchedCardIds,
+				bingoClaimed,
 				updatedAt: nowIso
 			};
 
@@ -981,49 +1111,22 @@ export class BingoDatabase {
 						playerName,
 						selectedCardIds: sortedSelectedIds,
 						unselectedCardIds,
-						cardStates
+						cardStates: progress.cardStates
 					}
 				},
 				{
 					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-					message: `Documentos 'bingo/${this.sessionId}/results/${playerId}' e 'bingo/${this.sessionId}/scores/${playerId}' gravados (${matchedCardIds.length}/${PLAYER_BOARD_SIZE} acertos iniciais).`,
+					message: `Documentos 'bingo/${this.sessionId}/results/${playerId}' e 'bingo/${this.sessionId}/scores/${playerId}' gravados (${progress.eventsMatchedSoFar}/${PLAYER_BOARD_SIZE} acertos validados).`,
 					details: {
 						updatedDocs: [
 							`${BINGO_COLLECTION}/${this.sessionId}/${SUBCOLLECTIONS.RESULTS}/${playerId}`,
 							`${BINGO_COLLECTION}/${this.sessionId}/${SUBCOLLECTIONS.SCORES}/${playerId}`
 						],
-						eventsMatchedSoFar: matchedCardIds.length,
-						matchedCardIds
+						eventsMatchedSoFar: progress.eventsMatchedSoFar,
+						matchedCardIds: progress.matchedCardIds
 					}
 				}
 			];
-
-			if (store.session && matchedCardIds.length >= PLAYER_BOARD_SIZE) {
-				store.session = {
-					...store.session,
-					status: SESSION_STATUS.FINISHED,
-					updatedAt: nowIso
-				};
-				logEntries.push(
-					{
-						type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-						message: `Fechamento de cartela registrado! Jogador '${playerName}' (${playerId}) completou os ${PLAYER_BOARD_SIZE} itens da cartela.`,
-						details: {
-							winners: [{ playerId, playerName, eventsMatchedSoFar: matchedCardIds.length }]
-						}
-					},
-					{
-						type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-						message: `Encerramento de sessão: 'bingo/${this.sessionId}' encerrada automaticamente após fechamento de cartela por '${playerName}'.`,
-						details: {
-							reason: 'board_completed',
-							status: SESSION_STATUS.FINISHED,
-							playerId,
-							playerName
-						}
-					}
-				);
-			}
 
 			await this._recordLogs(logEntries);
 			return { result: resultPayload, score: scorePayload };
@@ -1039,12 +1142,12 @@ export class BingoDatabase {
 		}
 
 		const currentStatus = sessionSnap.data().status;
+		const existingDocs = existingResultsSnap
+			? existingResultsSnap.docs.map((d) => d.data())
+			: [];
+		const existingSelf = existingDocs.find((p) => p.playerId === playerId);
 
 		if (enforceOriginality && participantType === PARTICIPANT_TYPE.INDIVIDUAL) {
-			const existingDocs = existingResultsSnap
-				? existingResultsSnap.docs.map((d) => d.data())
-				: [];
-			const existingSelf = existingDocs.find((p) => p.playerId === playerId);
 			if (
 				existingSelf &&
 				isParticipantNameLocked(currentStatus) &&
@@ -1064,19 +1167,20 @@ export class BingoDatabase {
 			}
 		}
 
-		const occurringSet = new Set(
-			sessionSnap.exists() ? (sessionSnap.data().occurringEventIds ?? []) : []
-		);
-
-		const cardStates = initialCardStates.map((state, id) => {
-			if (state === CARD_STATE.NOT_IN_BOARD) return CARD_STATE.NOT_IN_BOARD;
-			return occurringSet.has(id) ? CARD_STATE.MATCHED : CARD_STATE.UNMARKED;
+		const effectiveMarkedIds = hasExplicitMarkedCards
+			? cleanMarkedCardIds
+			: (existingSelf?.markedCardIds ?? []);
+		const progress = computePlayerBoardProgress({
+			selectedCardIds: sortedSelectedIds,
+			markedCardIds: effectiveMarkedIds,
+			occurringEventIds: sessionSnap.exists()
+				? (sessionSnap.data().occurringEventIds ?? [])
+				: []
 		});
-
-		const matchedCardIds = cardStates.reduce((acc, state, id) => {
-			if (state === CARD_STATE.MATCHED) acc.push(id);
-			return acc;
-		}, []);
+		const bingoClaimed =
+			Boolean(existingSelf?.bingoClaimed) &&
+			progress.boardLength === PLAYER_BOARD_SIZE &&
+			progress.eventsMatchedSoFar === progress.boardLength;
 
 		const timestamp = serverTimestamp();
 		const batch = writeBatch(this.db);
@@ -1088,9 +1192,10 @@ export class BingoDatabase {
 			teamId: teamId ?? null,
 			selectedCardIds: sortedSelectedIds,
 			unselectedCardIds,
-			markedCardIds: cleanMarkedCardIds,
-			cardStates,
-			credentials: credentials ?? null,
+			markedCardIds: progress.markedInBoardIds,
+			cardStates: progress.cardStates,
+			bingoClaimed,
+			credentials: credentials ?? existingSelf?.credentials ?? null,
 			nameLocked: isParticipantNameLocked(currentStatus),
 			updatedAt: timestamp
 		};
@@ -1100,8 +1205,9 @@ export class BingoDatabase {
 			playerName,
 			participantType,
 			teamId: teamId ?? null,
-			eventsMatchedSoFar: matchedCardIds.length,
-			matchedCardIds,
+			eventsMatchedSoFar: progress.eventsMatchedSoFar,
+			matchedCardIds: progress.matchedCardIds,
+			bingoClaimed,
 			updatedAt: timestamp
 		};
 
@@ -1122,48 +1228,22 @@ export class BingoDatabase {
 					playerName,
 					selectedCardIds: sortedSelectedIds,
 					unselectedCardIds,
-					cardStates
+					cardStates: progress.cardStates
 				}
 			},
 			{
 				type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-				message: `Documentos 'bingo/${this.sessionId}/results/${playerId}' e 'bingo/${this.sessionId}/scores/${playerId}' gravados (${matchedCardIds.length}/${PLAYER_BOARD_SIZE} acertos iniciais).`,
+				message: `Documentos 'bingo/${this.sessionId}/results/${playerId}' e 'bingo/${this.sessionId}/scores/${playerId}' gravados (${progress.eventsMatchedSoFar}/${PLAYER_BOARD_SIZE} acertos validados).`,
 				details: {
 					updatedDocs: [
 						`${BINGO_COLLECTION}/${this.sessionId}/${SUBCOLLECTIONS.RESULTS}/${playerId}`,
 						`${BINGO_COLLECTION}/${this.sessionId}/${SUBCOLLECTIONS.SCORES}/${playerId}`
 					],
-					eventsMatchedSoFar: matchedCardIds.length,
-					matchedCardIds
+					eventsMatchedSoFar: progress.eventsMatchedSoFar,
+					matchedCardIds: progress.matchedCardIds
 				}
 			}
 		];
-
-		if (sessionSnap.exists() && matchedCardIds.length >= PLAYER_BOARD_SIZE) {
-			batch.update(this.sessionRef, {
-				status: SESSION_STATUS.FINISHED,
-				updatedAt: timestamp
-			});
-			logEntries.push(
-				{
-					type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-					message: `Fechamento de cartela registrado! Jogador '${playerName}' (${playerId}) completou os ${PLAYER_BOARD_SIZE} itens da cartela.`,
-					details: {
-						winners: [{ playerId, playerName, eventsMatchedSoFar: matchedCardIds.length }]
-					}
-				},
-				{
-					type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-					message: `Encerramento de sessão: 'bingo/${this.sessionId}' encerrada automaticamente após fechamento de cartela por '${playerName}'.`,
-					details: {
-						reason: 'board_completed',
-						status: SESSION_STATUS.FINISHED,
-						playerId,
-						playerName
-					}
-				}
-			);
-		}
 
 		await this._recordLogs(logEntries, batch, timestamp);
 		await batch.commit();
@@ -1238,8 +1318,9 @@ export class BingoDatabase {
 	}
 
 	/**
-	 * Atualiza as marcações manuais (`markedCardIds`) da cartela de um participante
-	 * (permitido enquanto a sessão não estiver encerrada — status diferente de `'finished'`).
+	 * Atualiza as marcações manuais (`markedCardIds`) da cartela de um participante,
+	 * sincronizando `cardStates` e `scores/{playerId}` e encerrando a sessão caso esta
+	 * marcação represente a reivindicação do último acerto pendente da cartela ("Bingo!").
 	 *
 	 * @param {object} params
 	 * @param {string} params.playerId
@@ -1264,7 +1345,9 @@ export class BingoDatabase {
 				throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
 			}
 			const store = getOrCreateLocalSessionStore(this.sessionId);
-			if (normalizeSessionStatus(store.session?.status) === SESSION_STATUS.FINISHED) {
+			const normalizedStatus =
+				normalizeSessionStatus(store.session?.status) ?? store.session?.status;
+			if (normalizedStatus === SESSION_STATUS.FINISHED) {
 				throw new Error(
 					'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
 				);
@@ -1274,15 +1357,128 @@ export class BingoDatabase {
 				throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 			}
 
+			const occurringIds = store.session?.occurringEventIds ?? [];
+			const prevProgress = computePlayerBoardProgress({
+				cardStates: existing.cardStates,
+				selectedCardIds: existing.selectedCardIds,
+				markedCardIds: existing.markedCardIds ?? [],
+				occurringEventIds: occurringIds
+			});
+			const nextProgress = computePlayerBoardProgress({
+				cardStates: existing.cardStates,
+				selectedCardIds: existing.selectedCardIds,
+				markedCardIds: cleanMarked,
+				occurringEventIds: occurringIds
+			});
+
+			const filledBoardLength = nextProgress.boardLength;
+			const isBingoClaim =
+				normalizedStatus === SESSION_STATUS.LIVE &&
+				filledBoardLength === PLAYER_BOARD_SIZE &&
+				prevProgress.eventsMatchedSoFar === filledBoardLength - 1 &&
+				nextProgress.eventsMatchedSoFar === filledBoardLength;
+			const nextBingoClaimed =
+				isBingoClaim ||
+				(Boolean(existing.bingoClaimed) &&
+					filledBoardLength === PLAYER_BOARD_SIZE &&
+					nextProgress.eventsMatchedSoFar === filledBoardLength);
+			const nextStatus = isBingoClaim ? SESSION_STATUS.FINISHED : normalizedStatus;
+
+			const playerName = existing.playerName ?? playerId;
+			const participantType = existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL;
+			const teamId = existing.teamId ?? null;
 			const nowIso = new Date().toISOString();
+
 			const updated = {
 				...existing,
-				markedCardIds: cleanMarked,
+				markedCardIds: nextProgress.markedInBoardIds,
+				cardStates: nextProgress.cardStates,
+				bingoClaimed: nextBingoClaimed,
 				updatedAt: nowIso
 			};
 			store.results.set(playerId, updated);
-			persistLocalSessionStore(this.sessionId);
-			return updated;
+			store.scores.set(playerId, {
+				playerId,
+				playerName,
+				participantType,
+				teamId,
+				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+				matchedCardIds: nextProgress.matchedCardIds,
+				bingoClaimed: nextBingoClaimed,
+				updatedAt: nowIso
+			});
+
+			const logEntries = [];
+			if (isBingoClaim && store.session) {
+				store.session = {
+					...store.session,
+					status: SESSION_STATUS.FINISHED,
+					updatedAt: nowIso
+				};
+				logEntries.push(
+					{
+						type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
+						message: `Marcação final registrada em 'bingo/${this.sessionId}/results/${playerId}' e 'scores/${playerId}': ${nextProgress.eventsMatchedSoFar}/${filledBoardLength} acertos validados.`,
+						details: {
+							playerId,
+							playerName,
+							eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+							matchedCardIds: nextProgress.matchedCardIds,
+							bingoClaimed: true,
+							status: SESSION_STATUS.FINISHED
+						}
+					},
+					{
+						type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
+						message: `Bingo reivindicado! '${playerName}' (${playerId}) marcou o último acerto e fechou a cartela (${filledBoardLength}/${filledBoardLength}).`,
+						details: {
+							winners: [
+								{
+									playerId,
+									playerName,
+									eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+									matchedCardIds: nextProgress.matchedCardIds,
+									bingoClaimed: true
+								}
+							]
+						}
+					},
+					{
+						type: LOG_OPERATION_TYPE.SESSION_FINISHED,
+						message: `Encerramento de sessão: 'bingo/${this.sessionId}' finalizada após reivindicação de Bingo por '${playerName}'.`,
+						details: {
+							reason: 'bingo_claimed',
+							status: SESSION_STATUS.FINISHED,
+							playerId,
+							playerName
+						}
+					}
+				);
+			} else if (prevProgress.eventsMatchedSoFar !== nextProgress.eventsMatchedSoFar) {
+				logEntries.push({
+					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
+					message: `Pontuação atualizada para '${playerName}' (${playerId}): ${nextProgress.eventsMatchedSoFar}/${filledBoardLength} acerto(s) validado(s).`,
+					details: {
+						playerId,
+						playerName,
+						eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+						matchedCardIds: nextProgress.matchedCardIds
+					}
+				});
+			}
+
+			if (logEntries.length > 0) {
+				await this._recordLogs(logEntries);
+			} else {
+				persistLocalSessionStore(this.sessionId);
+			}
+
+			return {
+				...updated,
+				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+				matchedCardIds: nextProgress.matchedCardIds,
+				sessionStatus: nextStatus
+			};
 		}
 
 		const [sessionSnap, playerSnap] = await Promise.all([
@@ -1292,7 +1488,9 @@ export class BingoDatabase {
 		if (!sessionSnap.exists()) {
 			throw new Error(buildMissingSessionErrorMsg(this.sessionId, 'marcações'));
 		}
-		if (normalizeSessionStatus(sessionSnap.data()?.status) === SESSION_STATUS.FINISHED) {
+		const sessionData = sessionSnap.data() ?? {};
+		const normalizedStatus = normalizeSessionStatus(sessionData.status) ?? sessionData.status;
+		if (normalizedStatus === SESSION_STATUS.FINISHED) {
 			throw new Error(
 				'Não é possível marcar cartas da cartela após o encerramento da sessão ("finished").'
 			);
@@ -1301,15 +1499,133 @@ export class BingoDatabase {
 			throw new Error(`Participante '${playerId}' não encontrado na sessão '${this.sessionId}'.`);
 		}
 
-		const timestamp = serverTimestamp();
-		await updateDoc(this.resultDocRef(playerId), {
+		const existing = playerSnap.data();
+		const occurringIds = sessionData.occurringEventIds ?? [];
+		const prevProgress = computePlayerBoardProgress({
+			cardStates: existing.cardStates,
+			selectedCardIds: existing.selectedCardIds,
+			markedCardIds: existing.markedCardIds ?? [],
+			occurringEventIds: occurringIds
+		});
+		const nextProgress = computePlayerBoardProgress({
+			cardStates: existing.cardStates,
+			selectedCardIds: existing.selectedCardIds,
 			markedCardIds: cleanMarked,
-			updatedAt: timestamp
+			occurringEventIds: occurringIds
 		});
 
+		const filledBoardLength = nextProgress.boardLength;
+		const isBingoClaim =
+			normalizedStatus === SESSION_STATUS.LIVE &&
+			filledBoardLength === PLAYER_BOARD_SIZE &&
+			prevProgress.eventsMatchedSoFar === filledBoardLength - 1 &&
+			nextProgress.eventsMatchedSoFar === filledBoardLength;
+		const nextBingoClaimed =
+			isBingoClaim ||
+			(Boolean(existing.bingoClaimed) &&
+				filledBoardLength === PLAYER_BOARD_SIZE &&
+				nextProgress.eventsMatchedSoFar === filledBoardLength);
+		const nextStatus = isBingoClaim ? SESSION_STATUS.FINISHED : normalizedStatus;
+
+		const playerName = existing.playerName ?? playerId;
+		const participantType = existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL;
+		const teamId = existing.teamId ?? null;
+
+		const timestamp = serverTimestamp();
+		const batch = writeBatch(this.db);
+
+		batch.update(this.resultDocRef(playerId), {
+			markedCardIds: nextProgress.markedInBoardIds,
+			cardStates: nextProgress.cardStates,
+			bingoClaimed: nextBingoClaimed,
+			updatedAt: timestamp
+		});
+		batch.set(
+			this.scoreDocRef(playerId),
+			{
+				playerId,
+				playerName,
+				participantType,
+				teamId,
+				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+				matchedCardIds: nextProgress.matchedCardIds,
+				bingoClaimed: nextBingoClaimed,
+				updatedAt: timestamp
+			},
+			{ merge: true }
+		);
+
+		const logEntries = [];
+		if (isBingoClaim) {
+			batch.update(this.sessionRef, {
+				status: SESSION_STATUS.FINISHED,
+				updatedAt: timestamp
+			});
+			logEntries.push(
+				{
+					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
+					message: `Marcação final registrada em 'bingo/${this.sessionId}/results/${playerId}' e 'scores/${playerId}': ${nextProgress.eventsMatchedSoFar}/${filledBoardLength} acertos validados.`,
+					details: {
+						playerId,
+						playerName,
+						eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+						matchedCardIds: nextProgress.matchedCardIds,
+						bingoClaimed: true,
+						status: SESSION_STATUS.FINISHED
+					}
+				},
+				{
+					type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
+					message: `Bingo reivindicado! '${playerName}' (${playerId}) marcou o último acerto e fechou a cartela (${filledBoardLength}/${filledBoardLength}).`,
+					details: {
+						winners: [
+							{
+								playerId,
+								playerName,
+								eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+								matchedCardIds: nextProgress.matchedCardIds,
+								bingoClaimed: true
+							}
+						]
+					}
+				},
+				{
+					type: LOG_OPERATION_TYPE.SESSION_FINISHED,
+					message: `Encerramento de sessão: 'bingo/${this.sessionId}' finalizada após reivindicação de Bingo por '${playerName}'.`,
+					details: {
+						reason: 'bingo_claimed',
+						status: SESSION_STATUS.FINISHED,
+						playerId,
+						playerName
+					}
+				}
+			);
+		} else if (prevProgress.eventsMatchedSoFar !== nextProgress.eventsMatchedSoFar) {
+			logEntries.push({
+				type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
+				message: `Pontuação atualizada para '${playerName}' (${playerId}): ${nextProgress.eventsMatchedSoFar}/${filledBoardLength} acerto(s) validado(s).`,
+				details: {
+					playerId,
+					playerName,
+					eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+					matchedCardIds: nextProgress.matchedCardIds
+				}
+			});
+		}
+
+		if (logEntries.length > 0) {
+			await this._recordLogs(logEntries, batch, timestamp);
+		}
+		await batch.commit();
+
 		return {
-			...playerSnap.data(),
-			markedCardIds: cleanMarked,
+			...existing,
+			markedCardIds: nextProgress.markedInBoardIds,
+			cardStates: nextProgress.cardStates,
+			bingoClaimed: nextBingoClaimed,
+			eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+			matchedCardIds: nextProgress.matchedCardIds,
+			sessionStatus: nextStatus,
 			updatedAt: timestamp
 		};
 	}
@@ -1661,6 +1977,10 @@ export class BingoDatabase {
 		const chosenCards = cardsDetailed.filter((c) => c.isSelected);
 		const unselectedCards = cardsDetailed.filter((c) => !c.isSelected);
 
+		const markedAndOccurredCardIds = chosenCards
+			.filter((c) => c.isMarked && c.hasOccurred)
+			.map((c) => c.id);
+
 		return {
 			sessionId: snap.sessionId,
 			sessionStatus: normalizeSessionStatus(snap.session?.status),
@@ -1668,6 +1988,8 @@ export class BingoDatabase {
 			playerName: playerResult.playerName,
 			participantType: playerResult.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 			teamId: playerResult.teamId ?? null,
+			bingoClaimed: Boolean(playerResult.bingoClaimed),
+			eventsMatchedSoFar: markedAndOccurredCardIds.length,
 			nameLocked: isParticipantNameLocked(snap.session?.status),
 			selectedCardIds,
 			unselectedCardIds,
@@ -1675,9 +1997,7 @@ export class BingoDatabase {
 			occurringEventIds: Array.from(occurringSet).sort((a, b) => a - b),
 			chosenCards,
 			unselectedCards,
-			markedAndOccurredCardIds: chosenCards
-				.filter((c) => c.isMarked && c.hasOccurred)
-				.map((c) => c.id),
+			markedAndOccurredCardIds,
 			markedAndNotOccurredCardIds: chosenCards
 				.filter((c) => c.isMarked && !c.hasOccurred)
 				.map((c) => c.id),
@@ -1725,7 +2045,25 @@ export class BingoDatabase {
 				for (const [pId, pData] of store.results.entries()) {
 					store.results.set(pId, {
 						...pData,
-						nameLocked: true
+						nameLocked: true,
+						...(normalizedStatus !== SESSION_STATUS.FINISHED
+							? { bingoClaimed: false }
+							: {})
+					});
+				}
+			} else {
+				for (const [pId, pData] of store.results.entries()) {
+					store.results.set(pId, {
+						...pData,
+						bingoClaimed: false
+					});
+				}
+			}
+			if (normalizedStatus !== SESSION_STATUS.FINISHED) {
+				for (const [pId, sData] of store.scores.entries()) {
+					store.scores.set(pId, {
+						...sData,
+						bingoClaimed: false
 					});
 				}
 			}
@@ -1801,8 +2139,9 @@ export class BingoDatabase {
 	}
 
 	/**
-	 * Inicia a sessão do bingo alterando `status` para `'live'` caso ninguém tenha completado
-	 * uma cartela ainda, ou para `'finished'` caso alguma cartela já tenha atingido os 10 itens.
+	 * Inicia a sessão do bingo alterando `status` para `'live'`.
+	 * O encerramento automático só ocorre quando um participante reivindica o último acerto da cartela,
+	 * ou manualmente pelo operador/administrador.
 	 */
 	async startSession() {
 		if (this.useLocalFallback) {
@@ -1811,13 +2150,8 @@ export class BingoDatabase {
 				throw new Error(`Sessão '${this.sessionId}' não encontrada. Chame init() antes.`);
 			}
 
-			const leaderboard = await this.getLeaderboard();
-			const completedPlayers = leaderboard.filter(
-				(entry) => entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE
-			);
-			const hasCompletedBoard = completedPlayers.length > 0;
 			const previousStatus = store.session.status;
-			const nextStatus = hasCompletedBoard ? SESSION_STATUS.FINISHED : SESSION_STATUS.LIVE;
+			const nextStatus = SESSION_STATUS.LIVE;
 			const nowIso = new Date().toISOString();
 
 			store.session = {
@@ -1829,7 +2163,14 @@ export class BingoDatabase {
 			for (const [pId, pData] of store.results.entries()) {
 				store.results.set(pId, {
 					...pData,
-					nameLocked: true
+					nameLocked: true,
+					bingoClaimed: false
+				});
+			}
+			for (const [pId, sData] of store.scores.entries()) {
+				store.scores.set(pId, {
+					...sData,
+					bingoClaimed: false
 				});
 			}
 
@@ -1837,7 +2178,7 @@ export class BingoDatabase {
 				{
 					type: LOG_OPERATION_TYPE.SESSION_STARTED,
 					message: `Sessão '${this.sessionId}' iniciada manualmente pelo administrador (status: '${previousStatus}' → '${nextStatus}').`,
-					details: { previousStatus, status: nextStatus, hasCompletedBoard }
+					details: { previousStatus, status: nextStatus }
 				},
 				{
 					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
@@ -1850,40 +2191,18 @@ export class BingoDatabase {
 				}
 			];
 
-			if (hasCompletedBoard) {
-				logEntries.push(
-					{
-						type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-						message: `Fechamento de cartela constatado ao iniciar sessão: ${completedPlayers.map((p) => `${p.playerName} (${p.playerId})`).join(', ')}.`,
-						details: { winners: completedPlayers }
-					},
-					{
-						type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-						message: `Encerramento de sessão: 'bingo/${this.sessionId}' definido como '${SESSION_STATUS.FINISHED}' pois já há cartela concluída.`,
-						details: { reason: 'board_already_completed', winners: completedPlayers }
-					}
-				);
-			}
-
 			await this._recordLogs(logEntries);
 			return { sessionId: this.sessionId, status: nextStatus };
 		}
 
-		const [sessionSnap, leaderboard] = await Promise.all([
-			getDoc(this.sessionRef),
-			this.getLeaderboard()
-		]);
+		const sessionSnap = await getDoc(this.sessionRef);
 
 		if (!sessionSnap.exists()) {
 			throw new Error(`Sessão '${this.sessionId}' não encontrada. Chame init() antes.`);
 		}
 
 		const previousStatus = sessionSnap.data().status;
-		const completedPlayers = leaderboard.filter(
-			(entry) => entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE
-		);
-		const hasCompletedBoard = completedPlayers.length > 0;
-		const nextStatus = hasCompletedBoard ? SESSION_STATUS.FINISHED : SESSION_STATUS.LIVE;
+		const nextStatus = SESSION_STATUS.LIVE;
 		const timestamp = serverTimestamp();
 
 		await updateDoc(this.sessionRef, {
@@ -1895,7 +2214,7 @@ export class BingoDatabase {
 			{
 				type: LOG_OPERATION_TYPE.SESSION_STARTED,
 				message: `Sessão '${this.sessionId}' iniciada manualmente pelo administrador (status: '${previousStatus}' → '${nextStatus}').`,
-				details: { previousStatus, status: nextStatus, hasCompletedBoard }
+				details: { previousStatus, status: nextStatus }
 			},
 			{
 				type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
@@ -1907,21 +2226,6 @@ export class BingoDatabase {
 				}
 			}
 		];
-
-		if (hasCompletedBoard) {
-			logEntries.push(
-				{
-					type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-					message: `Fechamento de cartela constatado ao iniciar sessão: ${completedPlayers.map((p) => `${p.playerName} (${p.playerId})`).join(', ')}.`,
-					details: { winners: completedPlayers }
-				},
-				{
-					type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-					message: `Encerramento de sessão: 'bingo/${this.sessionId}' definido como '${SESSION_STATUS.FINISHED}' pois já há cartela concluída.`,
-					details: { reason: 'board_already_completed', winners: completedPlayers }
-				}
-			);
-		}
 
 		await this._recordLogs(logEntries, null, timestamp);
 		return { sessionId: this.sessionId, status: nextStatus };
@@ -1937,9 +2241,9 @@ export class BingoDatabase {
 
 	/**
 	 * Registra a ocorrência de um evento (`cardId`) na sessão, sincroniza automaticamente
-	 * `results/{playerId}.cardStates` e `scores/{playerId}` (`eventsMatchedSoFar` + `matchedCardIds`),
-	 * e atualiza `status` da sessão para `'live'` (em andamento sem cartela fechada) ou
-	 * `'finished'` (quando pelo menos um jogador fecha os 10 itens da cartela).
+	 * `results/{playerId}.cardStates` e `scores/{playerId}` (`eventsMatchedSoFar` + `matchedCardIds`)
+	 * conforme as marcações de cada participante, mantendo a sessão em `'live'` até encerramento manual
+	 * ou reivindicação de cartela fechada pelo participante.
 	 *
 	 * @param {number} cardId ID da carta/evento ocorrido (0..19)
 	 */
@@ -1969,51 +2273,45 @@ export class BingoDatabase {
 			const updatedOccurringIds = Array.from(occurringSet).sort((a, b) => a - b);
 			const nowIso = new Date().toISOString();
 
-			let hasCompletedBoard = false;
+			const playersWithCardInBoard = [];
 			const playersMatchedThisCard = [];
-			const completedPlayers = [];
 			const totalPlayers = store.results.size;
 
 			for (const [playerId, playerData] of store.results.entries()) {
-				const currentStates = Array.isArray(playerData.cardStates)
-					? [...playerData.cardStates]
-					: Array(TOTAL_BINGO_CARDS).fill(CARD_STATE.NOT_IN_BOARD);
+				const progress = computePlayerBoardProgress({
+					cardStates: playerData.cardStates,
+					selectedCardIds: playerData.selectedCardIds,
+					markedCardIds: playerData.markedCardIds ?? [],
+					occurringEventIds: updatedOccurringIds
+				});
 
-				const hadCardInBoard = currentStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
-				if (hadCardInBoard) {
-					currentStates[cardId] = CARD_STATE.MATCHED;
-				}
-
-				const matchedCardIds = [];
-				for (let id = 0; id < currentStates.length; id += 1) {
-					if (currentStates[id] === CARD_STATE.MATCHED) {
-						matchedCardIds.push(id);
-					}
-				}
-
+				const hadCardInBoard = progress.cardStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
+				const wasValidatedHit = progress.cardStates[cardId] === CARD_STATE.MATCHED;
 				const playerName = playerData.playerName ?? playerId;
+				const nextBingoClaimed =
+					Boolean(playerData.bingoClaimed) &&
+					progress.boardLength === PLAYER_BOARD_SIZE &&
+					progress.eventsMatchedSoFar === progress.boardLength;
 
 				if (hadCardInBoard) {
+					playersWithCardInBoard.push({
+						playerId,
+						playerName,
+						eventsMatchedSoFar: progress.eventsMatchedSoFar
+					});
+				}
+				if (wasValidatedHit) {
 					playersMatchedThisCard.push({
 						playerId,
 						playerName,
-						eventsMatchedSoFar: matchedCardIds.length
-					});
-				}
-
-				if (matchedCardIds.length >= PLAYER_BOARD_SIZE) {
-					hasCompletedBoard = true;
-					completedPlayers.push({
-						playerId,
-						playerName,
-						eventsMatchedSoFar: matchedCardIds.length,
-						matchedCardIds
+						eventsMatchedSoFar: progress.eventsMatchedSoFar
 					});
 				}
 
 				store.results.set(playerId, {
 					...playerData,
-					cardStates: currentStates,
+					cardStates: progress.cardStates,
+					bingoClaimed: nextBingoClaimed,
 					nameLocked: true,
 					updatedAt: nowIso
 				});
@@ -2023,14 +2321,15 @@ export class BingoDatabase {
 					playerName,
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
-					eventsMatchedSoFar: matchedCardIds.length,
-					matchedCardIds,
+					eventsMatchedSoFar: progress.eventsMatchedSoFar,
+					matchedCardIds: progress.matchedCardIds,
+					bingoClaimed: nextBingoClaimed,
 					updatedAt: nowIso
 				});
 			}
 
 			const nextStatus =
-				hasCompletedBoard || sessionData.status === SESSION_STATUS.FINISHED
+				normalizeSessionStatus(sessionData.status) === SESSION_STATUS.FINISHED
 					? SESSION_STATUS.FINISHED
 					: SESSION_STATUS.LIVE;
 
@@ -2054,42 +2353,17 @@ export class BingoDatabase {
 				},
 				{
 					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-					message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas impactadas pela carta #${cardId}: ${playersMatchedThisCard.length}/${totalPlayers}.`,
+					message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (já marcada por ${playersMatchedThisCard.length}).`,
 					details: {
 						cardId,
 						occurringEventIds: updatedOccurringIds,
 						totalPlayers,
+						playersWithCardInBoard,
 						playersMatchedThisCard,
 						status: nextStatus
 					}
 				}
 			];
-
-			if (completedPlayers.length > 0) {
-				const winnerNames = completedPlayers
-					.map((p) => `${p.playerName} (${p.playerId})`)
-					.join(', ');
-				logEntries.push(
-					{
-						type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-						message: `Fechamento de cartela (${PLAYER_BOARD_SIZE}/${PLAYER_BOARD_SIZE}) por: ${winnerNames}!`,
-						details: {
-							triggerCardId: cardId,
-							winners: completedPlayers
-						}
-					},
-					{
-						type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-						message: `Encerramento de sessão: 'bingo/${this.sessionId}' encerrada automaticamente após fechamento de cartela por ${winnerNames}.`,
-						details: {
-							reason: 'board_completed',
-							triggerCardId: cardId,
-							status: nextStatus,
-							winners: completedPlayers
-						}
-					}
-				);
-			}
 
 			await this._recordLogs(logEntries);
 			return { occurringEventIds: updatedOccurringIds, status: nextStatus };
@@ -2112,51 +2386,45 @@ export class BingoDatabase {
 		const timestamp = serverTimestamp();
 		const batch = writeBatch(this.db);
 
-		let hasCompletedBoard = false;
+		const playersWithCardInBoard = [];
 		const playersMatchedThisCard = [];
-		const completedPlayers = [];
 		const totalPlayers = resultsSnap.docs.length;
 
 		for (const playerDoc of resultsSnap.docs) {
 			const playerData = playerDoc.data();
-			const currentStates = Array.isArray(playerData.cardStates)
-				? [...playerData.cardStates]
-				: Array(TOTAL_BINGO_CARDS).fill(CARD_STATE.NOT_IN_BOARD);
+			const progress = computePlayerBoardProgress({
+				cardStates: playerData.cardStates,
+				selectedCardIds: playerData.selectedCardIds,
+				markedCardIds: playerData.markedCardIds ?? [],
+				occurringEventIds: updatedOccurringIds
+			});
 
-			const hadCardInBoard = currentStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
-			if (hadCardInBoard) {
-				currentStates[cardId] = CARD_STATE.MATCHED;
-			}
-
-			const matchedCardIds = [];
-			for (let id = 0; id < currentStates.length; id += 1) {
-				if (currentStates[id] === CARD_STATE.MATCHED) {
-					matchedCardIds.push(id);
-				}
-			}
-
+			const hadCardInBoard = progress.cardStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
+			const wasValidatedHit = progress.cardStates[cardId] === CARD_STATE.MATCHED;
 			const playerName = playerData.playerName ?? playerDoc.id;
+			const nextBingoClaimed =
+				Boolean(playerData.bingoClaimed) &&
+				progress.boardLength === PLAYER_BOARD_SIZE &&
+				progress.eventsMatchedSoFar === progress.boardLength;
 
 			if (hadCardInBoard) {
+				playersWithCardInBoard.push({
+					playerId: playerDoc.id,
+					playerName,
+					eventsMatchedSoFar: progress.eventsMatchedSoFar
+				});
+			}
+			if (wasValidatedHit) {
 				playersMatchedThisCard.push({
 					playerId: playerDoc.id,
 					playerName,
-					eventsMatchedSoFar: matchedCardIds.length
-				});
-			}
-
-			if (matchedCardIds.length >= PLAYER_BOARD_SIZE) {
-				hasCompletedBoard = true;
-				completedPlayers.push({
-					playerId: playerDoc.id,
-					playerName,
-					eventsMatchedSoFar: matchedCardIds.length,
-					matchedCardIds
+					eventsMatchedSoFar: progress.eventsMatchedSoFar
 				});
 			}
 
 			batch.update(playerDoc.ref, {
-				cardStates: currentStates,
+				cardStates: progress.cardStates,
+				bingoClaimed: nextBingoClaimed,
 				nameLocked: true,
 				updatedAt: timestamp
 			});
@@ -2168,8 +2436,9 @@ export class BingoDatabase {
 					playerName,
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
-					eventsMatchedSoFar: matchedCardIds.length,
-					matchedCardIds,
+					eventsMatchedSoFar: progress.eventsMatchedSoFar,
+					matchedCardIds: progress.matchedCardIds,
+					bingoClaimed: nextBingoClaimed,
 					updatedAt: timestamp
 				},
 				{ merge: true }
@@ -2177,7 +2446,7 @@ export class BingoDatabase {
 		}
 
 		const nextStatus =
-			hasCompletedBoard || sessionData.status === SESSION_STATUS.FINISHED
+			normalizeSessionStatus(sessionData.status) === SESSION_STATUS.FINISHED
 				? SESSION_STATUS.FINISHED
 				: SESSION_STATUS.LIVE;
 
@@ -2200,42 +2469,17 @@ export class BingoDatabase {
 			},
 			{
 				type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-				message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas impactadas pela carta #${cardId}: ${playersMatchedThisCard.length}/${totalPlayers}.`,
+				message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (já marcada por ${playersMatchedThisCard.length}).`,
 				details: {
 					cardId,
 					occurringEventIds: updatedOccurringIds,
 					totalPlayers,
+					playersWithCardInBoard,
 					playersMatchedThisCard,
 					status: nextStatus
 				}
 			}
 		];
-
-		if (completedPlayers.length > 0) {
-			const winnerNames = completedPlayers
-				.map((p) => `${p.playerName} (${p.playerId})`)
-				.join(', ');
-			logEntries.push(
-				{
-					type: LOG_OPERATION_TYPE.BOARD_COMPLETED,
-					message: `Fechamento de cartela (${PLAYER_BOARD_SIZE}/${PLAYER_BOARD_SIZE}) por: ${winnerNames}!`,
-					details: {
-						triggerCardId: cardId,
-						winners: completedPlayers
-					}
-				},
-				{
-					type: LOG_OPERATION_TYPE.SESSION_FINISHED,
-					message: `Encerramento de sessão: 'bingo/${this.sessionId}' encerrada automaticamente após fechamento de cartela por ${winnerNames}.`,
-					details: {
-						reason: 'board_completed',
-						triggerCardId: cardId,
-						status: nextStatus,
-						winners: completedPlayers
-					}
-				}
-			);
-		}
 
 		await this._recordLogs(logEntries, batch, timestamp);
 		await batch.commit();
@@ -2248,18 +2492,16 @@ export class BingoDatabase {
 	async getLeaderboard() {
 		if (this.useLocalFallback) {
 			const store = getOrCreateLocalSessionStore(this.sessionId);
-			return Array.from(store.scores.values()).sort(
-				(a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar
-			);
+			return sortLeaderboardEntries(Array.from(store.scores.values()));
 		}
 
 		const scoresQuery = query(this.scoresColRef, orderBy('eventsMatchedSoFar', 'desc'));
 		const snapshot = await getDocs(scoresQuery);
-		return snapshot.docs.map((docSnap) => docSnap.data());
+		return sortLeaderboardEntries(snapshot.docs.map((docSnap) => docSnap.data()));
 	}
 
 	/**
-	 * Determina o(s) vencedor(es) com o maior `eventsMatchedSoFar` na subcoleção `scores`.
+	 * Determina o(s) vencedor(es) da sessão na subcoleção `scores`.
 	 */
 	async getWinners() {
 		const leaderboard = await this.getLeaderboard();
@@ -2267,8 +2509,11 @@ export class BingoDatabase {
 			return { maxScore: 0, winners: [] };
 		}
 
-		const maxScore = leaderboard[0].eventsMatchedSoFar;
-		const winners = leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore);
+		const winners = resolveSessionWinners(leaderboard);
+		const maxScore =
+			winners.length > 0
+				? (winners[0].eventsMatchedSoFar ?? 0)
+				: (leaderboard[0].eventsMatchedSoFar ?? 0);
 		return { maxScore, winners };
 	}
 
@@ -2303,17 +2548,9 @@ export class BingoDatabase {
 					? Array.from(store.carding.values()).sort((a, b) => a.id - b.id)
 					: BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] }));
 			const results = Array.from(store.results.values());
-			const leaderboard = Array.from(store.scores.values()).sort(
-				(a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar
-			);
-			const maxScore = leaderboard.length > 0 ? leaderboard[0].eventsMatchedSoFar : 0;
-			const winners =
-				maxScore > 0
-					? leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore)
-					: [];
-			const completedPlayers = leaderboard.filter(
-				(entry) => entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE
-			);
+			const leaderboard = sortLeaderboardEntries(Array.from(store.scores.values()));
+			const winners = resolveSessionWinners(leaderboard);
+			const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 
 			return {
 				initialized: Boolean(session),
@@ -2350,15 +2587,9 @@ export class BingoDatabase {
 				? cardsSnap.docs.map((d) => d.data()).sort((a, b) => a.id - b.id)
 				: BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] }));
 		const results = resultsSnap.docs.map((d) => d.data());
-		const leaderboard = scoresSnap.docs
-			.map((d) => d.data())
-			.sort((a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar);
-		const maxScore = leaderboard.length > 0 ? leaderboard[0].eventsMatchedSoFar : 0;
-		const winners =
-			maxScore > 0 ? leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore) : [];
-		const completedPlayers = leaderboard.filter(
-			(entry) => entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE
-		);
+		const leaderboard = sortLeaderboardEntries(scoresSnap.docs.map((d) => d.data()));
+		const winners = resolveSessionWinners(leaderboard);
+		const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 		const logs = sortLogsChronologically(logsSnap.docs.map((d) => d.data()));
 
 		return {
@@ -2398,18 +2629,12 @@ export class BingoDatabase {
 					normalizeSessionStatus(store.session.status) ?? store.session.status;
 				if (onlyFinished && normalizedStatus !== SESSION_STATUS.FINISHED) continue;
 
-				const leaderboard = Array.from(store.scores.values()).sort(
-					(a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar
-				);
+				const leaderboard = sortLeaderboardEntries(Array.from(store.scores.values()));
 				const results = Array.from(store.results.values()).map((r) => {
 					const { credentials, ...publicResult } = r;
 					return publicResult;
 				});
-				const maxScore = leaderboard.length > 0 ? leaderboard[0].eventsMatchedSoFar : 0;
-				const winners =
-					maxScore > 0
-						? leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore)
-						: [];
+				const winners = resolveSessionWinners(leaderboard);
 
 				history.push({
 					sessionId: id,
@@ -2445,18 +2670,12 @@ export class BingoDatabase {
 				getDocs(collection(this.db, BINGO_COLLECTION, id, SUBCOLLECTIONS.RESULTS))
 			]);
 
-			const leaderboard = scoresSnap.docs
-				.map((d) => d.data())
-				.sort((a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar);
+			const leaderboard = sortLeaderboardEntries(scoresSnap.docs.map((d) => d.data()));
 			const results = resultsSnap.docs.map((d) => {
 				const { credentials, ...publicResult } = d.data();
 				return publicResult;
 			});
-			const maxScore = leaderboard.length > 0 ? leaderboard[0].eventsMatchedSoFar : 0;
-			const winners =
-				maxScore > 0
-					? leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore)
-					: [];
+			const winners = resolveSessionWinners(leaderboard);
 
 			history.push({
 				sessionId: id,
@@ -2523,14 +2742,8 @@ export class BingoDatabase {
 		let logs = [];
 
 		const emitCombined = () => {
-			const maxScore = leaderboard.length > 0 ? leaderboard[0].eventsMatchedSoFar : 0;
-			const winners =
-				maxScore > 0
-					? leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore)
-					: [];
-			const completedPlayers = leaderboard.filter(
-				(entry) => entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE
-			);
+			const winners = resolveSessionWinners(leaderboard);
+			const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 
 			onUpdate({
 				initialized,
@@ -2587,9 +2800,7 @@ export class BingoDatabase {
 		const unsubScores = onSnapshot(
 			this.scoresColRef,
 			(snap) => {
-				leaderboard = snap.docs
-					.map((d) => d.data())
-					.sort((a, b) => b.eventsMatchedSoFar - a.eventsMatchedSoFar);
+				leaderboard = sortLeaderboardEntries(snap.docs.map((d) => d.data()));
 				emitCombined();
 			},
 			handleSnapshotError

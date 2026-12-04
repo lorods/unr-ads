@@ -149,25 +149,45 @@ export async function POST({ request }) {
 	if (db.useLocalFallback && isLocalClientConfirmedSession) {
 		db.hydrateLocalFallbackSession({
 			status: effectiveStatus,
-			thresholdDistanceMeters: Number(body?.thresholdDistanceMeters) || 1550
+			thresholdDistanceMeters: Number(body?.thresholdDistanceMeters) || 1550,
+			occurringEventIds: Array.isArray(body?.occurringEventIds)
+				? body.occurringEventIds
+				: undefined
 		});
 	}
 
-	const snapshot = await db.getSessionSnapshot();
+	let snapshot = await db.getSessionSnapshot();
 
 	const clientParticipants = Array.isArray(body?.existingParticipants)
 		? body.existingParticipants
 		: [];
 	if (db.useLocalFallback && sessionExists && clientParticipants.length > 0) {
-		const serverPlayerIds = new Set(snapshot.results.map((r) => r.playerId));
+		const serverPlayersById = new Map(snapshot.results.map((r) => [r.playerId, r]));
+		let hydratedAny = false;
 		for (const cp of clientParticipants) {
-			if (!cp?.playerId || serverPlayerIds.has(cp.playerId)) continue;
+			if (!cp?.playerId) continue;
+			const serverExisting = serverPlayersById.get(cp.playerId);
 			const cpSelected =
 				Array.isArray(cp.selectedCardIds) && cp.selectedCardIds.length === PLAYER_BOARD_SIZE
 					? cp.selectedCardIds
 					: Array.isArray(cp.cardStates)
 						? extractBoardSelectionFromStates(cp.cardStates).selectedCardIds
 						: [];
+			const cpMarked = Array.isArray(cp.markedCardIds) ? cp.markedCardIds : [];
+			const serverMarked = Array.isArray(serverExisting?.markedCardIds)
+				? serverExisting.markedCardIds
+				: [];
+			const markedDiffers =
+				cpMarked.length !== serverMarked.length ||
+				cpMarked.some((val, idx) => val !== serverMarked[idx]);
+			const selectedDiffers =
+				serverExisting &&
+				Array.isArray(serverExisting.selectedCardIds) &&
+				(cpSelected.length !== serverExisting.selectedCardIds.length ||
+					cpSelected.some((val, idx) => val !== serverExisting.selectedCardIds[idx]));
+
+			if (serverExisting && !markedDiffers && !selectedDiffers) continue;
+
 			if (
 				cpSelected.length === PLAYER_BOARD_SIZE &&
 				validateCardSelection(cpSelected, snapshot.cards).valid
@@ -175,19 +195,25 @@ export async function POST({ request }) {
 				try {
 					await db.initPlayer({
 						playerId: cp.playerId,
-						playerName: cp.playerName ?? cp.playerId,
+						playerName: cp.playerName ?? serverExisting?.playerName ?? cp.playerId,
 						selectedCardIds: cpSelected,
-						participantType: cp.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
-						teamId: cp.teamId ?? null,
-						markedCardIds: Array.isArray(cp.markedCardIds) ? cp.markedCardIds : [],
-						credentials: cp.credentials ?? null,
+						participantType:
+							cp.participantType ??
+							serverExisting?.participantType ??
+							PARTICIPANT_TYPE.INDIVIDUAL,
+						teamId: cp.teamId ?? serverExisting?.teamId ?? null,
+						markedCardIds: cpMarked,
+						credentials: cp.credentials ?? serverExisting?.credentials ?? null,
 						enforceOriginality: false
 					});
-					serverPlayerIds.add(cp.playerId);
+					hydratedAny = true;
 				} catch {
 					// Ignora falha de hidratação local de participante
 				}
 			}
+		}
+		if (hydratedAny) {
+			snapshot = await db.getSessionSnapshot();
 		}
 	}
 	const mergedParticipants = [...snapshot.results, ...clientParticipants];
@@ -586,7 +612,13 @@ export async function POST({ request }) {
 				markedCardIds: body?.markedCardIds ?? []
 			});
 			const boardView = await db.getPlayerBoardView(playerId);
-			return json({ ok: true, result: updated, boardView });
+			return json({
+				ok: true,
+				bingoClaimed: Boolean(updated?.bingoClaimed),
+				sessionStatus: updated?.sessionStatus ?? boardView?.sessionStatus ?? effectiveStatus,
+				result: updated,
+				boardView
+			});
 		}
 
 		if (action === 'toggle_mark') {
@@ -609,7 +641,13 @@ export async function POST({ request }) {
 				cardId: Number(body?.cardId)
 			});
 			const boardView = await db.getPlayerBoardView(playerId);
-			return json({ ok: true, result: updated, boardView });
+			return json({
+				ok: true,
+				bingoClaimed: Boolean(updated?.bingoClaimed),
+				sessionStatus: updated?.sessionStatus ?? boardView?.sessionStatus ?? effectiveStatus,
+				result: updated,
+				boardView
+			});
 		}
 
 		if (action === 'update_name') {

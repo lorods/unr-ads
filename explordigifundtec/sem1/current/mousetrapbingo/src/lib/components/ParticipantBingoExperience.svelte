@@ -182,7 +182,7 @@
 				badge: 'ESTÁGIO C & D — SESSÃO EM ANDAMENTO ("LIVE" • AGUARDANDO "FINISHED")',
 				title: 'Bingo em andamento ("live")! Marque sua cartela e acompanhe as ocorrências até a finalização',
 				description:
-					'A sessão recebeu o estado "live" (nomes de participação agora são inalteráveis). Marque seus cards e acompanhe em tempo real quais cards marcados e não marcados já se concretizaram enquanto aguarda a finalização ("finished").'
+					'A sessão recebeu o estado "live" (nomes de participação agora são inalteráveis). Marque seus cards conforme as ocorrências; marcar o último acerto pendente da cartela preenchida reivindica o Bingo e encerra a sessão (caso não seja encerrada manualmente pelo operador).'
 			};
 		}
 		return {
@@ -1445,6 +1445,13 @@
 			return;
 		}
 
+		const statusBeforeMark = currentSessionStatus;
+		const occurringBeforeMark = [...(snapshot.session?.occurringEventIds ?? [])];
+		const participantsBeforeMark = (snapshot.results ?? []).map((r) => ({
+			...r,
+			markedCardIds: Array.isArray(r.markedCardIds) ? [...r.markedCardIds] : []
+		}));
+
 		const prevMarked = [...authMarkedCardIds];
 		const nextMarkedSet = new Set(authMarkedCardIds);
 		if (nextMarkedSet.has(cardId)) {
@@ -1467,25 +1474,35 @@
 				return;
 			}
 
-			await dbInstance.updatePlayerMarkedCards({
+			const updated = await dbInstance.updatePlayerMarkedCards({
 				playerId: connectedParticipant.playerId,
 				markedCardIds: nextMarked
 			});
 
-			fetch('/api/bingo/participant', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					action: 'toggle_mark',
-					sessionId: snapshot.sessionId,
-					sessionInitialized: snapshot.initialized,
-					sessionStatus: currentSessionStatus,
-					playerId: connectedParticipant.playerId,
-					authToken: connectedParticipant.authToken,
-					cardId,
-					existingParticipants: snapshot.results
-				})
-			}).catch(() => {});
+			if (dbInstance.useLocalFallback) {
+				fetch('/api/bingo/participant', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						action: 'mark_cards',
+						sessionId: snapshot.sessionId,
+						sessionInitialized: snapshot.initialized,
+						sessionStatus: statusBeforeMark,
+						occurringEventIds: occurringBeforeMark,
+						playerId: connectedParticipant.playerId,
+						authToken: connectedParticipant.authToken,
+						markedCardIds: nextMarked,
+						existingParticipants: participantsBeforeMark
+					})
+				}).catch(() => {});
+			}
+
+			if (updated?.bingoClaimed) {
+				showFeedback(
+					`🏆 BINGO! Você marcou o último acerto da cartela (${PLAYER_BOARD_SIZE}/${PLAYER_BOARD_SIZE}) e encerrou a sessão!`,
+					'success'
+				);
+			}
 		} catch (err) {
 			authMarkedCardIds = prevMarked;
 			showFeedback(`Erro ao atualizar marcação da carta #${cardId}: ${err.message}`, 'error');
@@ -1514,18 +1531,19 @@
 					occurring: [0, 2, 5, 6, 8, 9, 11, 13, 15, 16, 17, 19],
 					players: [
 						{
-							playerId: 'alfa_racing',
-							playerName: 'Alfa Mousetrap Racing',
+							playerId: 'rolls_rato',
+							playerName: 'Rolls-Rato',
 							participantType: PARTICIPANT_TYPE.TEAM,
-							teamId: 'alfa_racing',
+							teamId: 'rolls_rato',
 							cards: [0, 2, 5, 6, 8, 9, 11, 13, 16, 19],
-							marked: [0, 2, 5, 6, 8, 9, 11, 13, 16, 19]
+							marked: [0, 2, 5, 6, 8, 9, 11, 13, 16, 19],
+							claimOnLastCard: true
 						},
 						{
-							playerId: 'torque_rato',
-							playerName: 'Torque de Ratoeira',
+							playerId: 'tom_jerry',
+							playerName: 'Tom e Jerry',
 							participantType: PARTICIPANT_TYPE.TEAM,
-							teamId: 'torque_rato',
+							teamId: 'tom_jerry',
 							cards: [1, 2, 4, 6, 8, 10, 12, 13, 15, 18],
 							marked: [2, 6, 8, 13, 15]
 						},
@@ -1545,18 +1563,19 @@
 					occurring: [1, 3, 5, 7, 8, 10, 12, 14, 16, 18],
 					players: [
 						{
-							playerId: 'vetor_delta',
-							playerName: 'Vetor Delta Engenharia',
+							playerId: 'ratmotion',
+							playerName: 'Ratmotion',
 							participantType: PARTICIPANT_TYPE.TEAM,
-							teamId: 'vetor_delta',
+							teamId: 'ratmotion',
 							cards: [1, 3, 5, 7, 8, 10, 12, 14, 16, 18],
-							marked: [1, 3, 5, 7, 8, 10, 12, 14, 16, 18]
+							marked: [1, 3, 5, 7, 8, 10, 12, 14, 16, 18],
+							claimOnLastCard: true
 						},
 						{
-							playerId: 'mola_mestra',
-							playerName: 'Mola Mestra Racing',
+							playerId: 'grupo_simons',
+							playerName: 'Grupo Simons',
 							participantType: PARTICIPANT_TYPE.TEAM,
-							teamId: 'mola_mestra',
+							teamId: 'grupo_simons',
 							cards: [0, 3, 4, 7, 8, 9, 12, 14, 15, 19],
 							marked: [3, 7, 8, 12, 14]
 						}
@@ -1574,21 +1593,44 @@
 					overwrite: true,
 					initialStatus: SESSION_STATUS.LOBBY
 				});
+				const closingClaimants = [];
 				for (const p of s.players) {
+					const initialMarked =
+						p.claimOnLastCard && p.marked.length > 0
+							? p.marked.slice(0, -1)
+							: p.marked;
+					if (p.claimOnLastCard && p.marked.length > 0) {
+						closingClaimants.push({
+							playerId: p.playerId,
+							lastCardId: p.marked[p.marked.length - 1]
+						});
+					}
 					await sDb.initPlayer({
 						playerId: p.playerId,
 						playerName: p.playerName,
 						selectedCardIds: p.cards,
 						participantType: p.participantType,
 						teamId: p.teamId,
-						markedCardIds: p.marked
+						markedCardIds: initialMarked
 					});
 				}
 				await sDb.startSession();
 				for (const evId of s.occurring) {
 					await sDb.recordOccurringEvent(evId);
 				}
-				await sDb.finishSession();
+				for (const claimant of closingClaimants) {
+					const check = await sDb.checkSessionExists();
+					if (check.status !== SESSION_STATUS.FINISHED) {
+						await sDb.togglePlayerCardMark({
+							playerId: claimant.playerId,
+							cardId: claimant.lastCardId
+						});
+					}
+				}
+				const finalCheck = await sDb.checkSessionExists();
+				if (finalCheck.status !== SESSION_STATUS.FINISHED) {
+					await sDb.finishSession();
+				}
 			}
 
 			await refreshPreviousSessionsHistory();
@@ -2036,6 +2078,14 @@
 
 						<div class="player-cards-grid">
 							{#each situationalBoard.chosenCards as card (card.id)}
+								{@const isClosingClaimCandidate =
+									isViewingAuthenticatedBoard &&
+									currentSessionStatus === SESSION_STATUS.LIVE &&
+									situationalBoard.chosenCards.length === PLAYER_BOARD_SIZE &&
+									situationalBoard.markedAndOccurred.length ===
+										situationalBoard.chosenCards.length - 1 &&
+									!card.isMarked &&
+									card.hasOccurred}
 								<article
 									class="bingo-card chosen-card status-{card.statusKey} {card.isMarked
 										? 'is-marked'
@@ -2062,7 +2112,11 @@
 									<div class="card-actions-row">
 										<button
 											type="button"
-											class="btn btn-sm {card.isMarked ? 'btn-marked-active' : 'btn-outline'}"
+											class="btn btn-sm {card.isMarked
+												? 'btn-marked-active'
+												: isClosingClaimCandidate
+													? 'btn-bingo-claim'
+													: 'btn-outline'}"
 											disabled={busyAction !== '' || !canToggleCardMarks}
 											onclick={() => handleToggleManualMark(card.id)}
 										>
@@ -2070,6 +2124,8 @@
 												{card.isMarked
 													? '🔒 Marcado por Você (Sessão Encerrada)'
 													: '🔒 Sessão Encerrada (Marcação Bloqueada)'}
+											{:else if isClosingClaimCandidate}
+												🏆 Marcar & Reivindicar BINGO!
 											{:else}
 												{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
 											{/if}
@@ -2151,7 +2207,7 @@
 						<div>
 							<h2>🏆 Placar da Sessão Atual (<code>{snapshot.sessionId}</code>)</h2>
 							<p class="panel-desc">
-								Pontuação oficial sincronizada com as ocorrências concretizadas na competição.
+								Classificação oficial em tempo real pelos acertos validados nas cartelas da sessão.
 							</p>
 						</div>
 					</div>
@@ -2164,7 +2220,9 @@
 						<div class="leaderboard-stack">
 							{#each snapshot.leaderboard as entry, idx (entry.playerId)}
 								{@const isMe = connectedParticipant?.playerId === entry.playerId}
-								{@const isBingo = entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE}
+								{@const isBingo =
+									Boolean(entry.bingoClaimed) ||
+									(isSessionFinished && entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
 								<div class="leader-row {isMe ? 'is-me' : ''} {isBingo ? 'is-bingo' : ''}">
 									<div class="leader-info">
 										<span class="leader-rank">#{idx + 1}</span>
@@ -3913,6 +3971,18 @@
 		background: rgba(56, 189, 248, 0.2);
 		color: #38bdf8;
 		border-color: #38bdf8;
+	}
+
+	.btn-bingo-claim {
+		background: linear-gradient(135deg, rgba(234, 179, 8, 0.28), rgba(34, 197, 94, 0.28));
+		color: #fde047;
+		border-color: #eab308;
+		font-weight: 800;
+	}
+
+	.btn-bingo-claim:hover:not(:disabled) {
+		background: linear-gradient(135deg, rgba(234, 179, 8, 0.4), rgba(34, 197, 94, 0.4));
+		border-color: #fde047;
 	}
 
 	.btn-outline {

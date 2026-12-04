@@ -12,6 +12,8 @@
 		DEFAULT_SESSION_ID,
 		LOG_OPERATION_LABELS,
 		LOG_OPERATION_TYPE,
+		PARTICIPANT_TYPE,
+		REGISTERED_TOURNAMENT_TEAMS,
 		SESSION_STATUS,
 		createBingoDatabase
 	} from '$lib/db/bingoDatabase.js';
@@ -294,17 +296,20 @@
 				});
 			}
 
-			const demoRoster = [
-				{playerId: 'alfa_racing', playerName: 'Alfa Mousetrap Racing'},
-				{playerId: 'torque_rato', playerName: 'Torque de Ratoeira'},
-				{playerId: 'vetor_delta', playerName: 'Vetor Delta Engenharia'}
-			];
+			const demoRoster = REGISTERED_TOURNAMENT_TEAMS.slice(0, 3).map((team) => ({
+				playerId: team.id,
+				playerName: team.name,
+				participantType: PARTICIPANT_TYPE.TEAM,
+				teamId: team.id
+			}));
 
 			for (const demo of demoRoster) {
 				const randomBoard = generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
 				await dbInstance.initPlayer({
 					playerId: demo.playerId,
 					playerName: demo.playerName,
+					participantType: demo.participantType,
+					teamId: demo.teamId,
 					selectedCardIds: randomBoard
 				});
 			}
@@ -760,7 +765,7 @@
 						</h2>
 						<p class="panel-desc">
 							Acompanhamento em tempo real das subcoleções <code>scores</code> e
-							<code>results</code> (fechamento com {PLAYER_BOARD_SIZE} acertos).
+							<code>results</code> (reivindicação de Bingo ao marcar o {PLAYER_BOARD_SIZE}º acerto).
 						</p>
 					</div>
 
@@ -782,7 +787,10 @@
 				<div class="leaderboard-list">
 					{#each snapshot.leaderboard as entry, idx (entry.playerId)}
 					{@const playerResult = resultByPlayerId.get(entry.playerId)}
-					{@const isWinner = entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE}
+					{@const isWinner =
+						Boolean(entry.bingoClaimed) ||
+						(snapshot.session?.status === SESSION_STATUS.FINISHED &&
+							entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
 					<div class="player-score-card {isWinner ? 'player-bingo' : ''}">
 						<div class="player-score-header">
 							<div class="player-rank-info">
@@ -811,16 +819,27 @@
 						</div>
 
 						{#if playerResult && Array.isArray(playerResult.cardStates)}
+						{@const playerMarkedSet = new Set(playerResult.markedCardIds ?? [])}
 						<div class="board-states-strip"
 							title="Estado das 20 cartas em results/{entry.playerId}.cardStates">
 							{#each playerResult.cardStates as state, cardId}
 							{#if state !== CARD_STATE.NOT_IN_BOARD}
+							{@const cardMarked = playerMarkedSet.has(cardId)}
+							{@const cardOccurred = occurringSet.has(cardId)}
 							<span class="board-chip {state === CARD_STATE.MATCHED
 														? 'chip-matched'
-														: 'chip-unmarked'}" title="Carta #{cardId}: {state === CARD_STATE.MATCHED
-														? 'Ocorrida/Marcada (1)'
-														: 'Na cartela, aguardando (0)'}">
-								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : ''}
+														: cardOccurred
+															? 'chip-occurred-unmarked'
+															: cardMarked
+																? 'chip-marked-pending'
+																: 'chip-unmarked'}" title="Carta #{cardId}: {state === CARD_STATE.MATCHED
+														? 'Acerto validado — ocorreu e foi marcada (1)'
+														: cardOccurred
+															? 'Ocorreu na sessão, ainda não marcada pelo participante (0)'
+															: cardMarked
+																? 'Marcada pelo participante, ainda não ocorreu (0)'
+																: 'Na cartela, aguardando (0)'}">
+								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : cardOccurred ? '⚡' : cardMarked ? '📌' : ''}
 							</span>
 							{/if}
 							{/each}
@@ -1799,6 +1818,18 @@
 		background: rgba(34, 197, 94, 0.2);
 		color: #4ade80;
 		border: 1px solid rgba(34, 197, 94, 0.4);
+	}
+
+	.chip-occurred-unmarked {
+		background: rgba(245, 158, 11, 0.18);
+		color: #fbbf24;
+		border: 1px solid rgba(245, 158, 11, 0.4);
+	}
+
+	.chip-marked-pending {
+		background: rgba(56, 189, 248, 0.16);
+		color: #7dd3fc;
+		border: 1px solid rgba(56, 189, 248, 0.35);
 	}
 
 	.chip-unmarked {
