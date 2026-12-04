@@ -21,52 +21,55 @@ export const PARTICIPATION_CREDIT_DISCLAIMER =
  */
 export const REGISTERED_TOURNAMENT_TEAMS = Object.freeze([
 	{
-		id: 'alfa_racing',
-		name: 'Alfa Mousetrap Racing',
-		shortCode: 'AMR',
+		id: 'rolls_rato',
+		name: 'Rolls-Rato',
+		shortCode: 'RRT',
 		category: 'Oficial'
 	},
 	{
-		id: 'torque_rato',
-		name: 'Torque de Ratoeira',
-		shortCode: 'TDR',
+		id: 'tom_jerry',
+		name: 'Tom e Jerry',
+		shortCode: 'TJR',
 		category: 'Oficial'
 	},
 	{
-		id: 'vetor_delta',
-		name: 'Vetor Delta Engenharia',
-		shortCode: 'VDE',
+		id: 'ratmotion',
+		name: 'Ratmotion',
+		shortCode: 'RMT',
 		category: 'Oficial'
 	},
 	{
-		id: 'inercia_zero',
-		name: 'Inércia Zero Mecânica',
-		shortCode: 'IZM',
+		id: 'grupo_simons',
+		name: 'Grupo Simons',
+		shortCode: 'GSI',
 		category: 'Oficial'
 	},
 	{
-		id: 'mola_mestra',
-		name: 'Mola Mestra Racing',
+		id: 'mouse_motors',
+		name: 'mouse motors',
 		shortCode: 'MMR',
 		category: 'Oficial'
 	},
 	{
-		id: 'atrito_limite',
-		name: 'Atrito Limite UNR',
-		shortCode: 'ALU',
+		id: 'ratoeira_gt',
+		name: 'Ratoeira GT',
+		shortCode: 'RGT',
 		category: 'Oficial'
 	},
 	{
-		id: 'catapulta_cinematica',
-		name: 'Catapulta Cinemática',
-		shortCode: 'CTC',
+		id: 'speed_mteam',
+		name: 'SPEED MOUSE TEAM',
+		shortCode: 'SMT',
 		category: 'Oficial'
 	},
 	{
-		id: 'eixo_livre',
-		name: 'Eixo Livre Competição',
-		shortCode: 'ELC',
+		id: 'apex_mousetrap',
+		name: 'Apex Mousetrap',
+		shortCode: 'APM',
 		category: 'Oficial'
+	},
+	{
+
 	}
 ]);
 
