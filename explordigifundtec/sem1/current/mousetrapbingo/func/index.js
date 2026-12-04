@@ -13,11 +13,58 @@ setGlobalOptions({
 });
 
 const PLAYER_BOARD_SIZE = 10;
+const TOTAL_BINGO_CARDS = 20;
+
+function evaluateBoardProgress(playerData, markedCardIds, occurringSet) {
+	const selectedSet = new Set();
+	if (Array.isArray(playerData?.cardStates) && playerData.cardStates.length === TOTAL_BINGO_CARDS) {
+		playerData.cardStates.forEach((state, id) => {
+			if (state !== -1) selectedSet.add(id);
+		});
+	} else if (Array.isArray(playerData?.selectedCardIds)) {
+		playerData.selectedCardIds.forEach((id) => {
+			if (Number.isInteger(id) && id >= 0 && id < TOTAL_BINGO_CARDS) {
+				selectedSet.add(id);
+			}
+		});
+	}
+
+	const markedSet = new Set();
+	for (const id of Array.isArray(markedCardIds) ? markedCardIds : []) {
+		if (Number.isInteger(id) && selectedSet.has(id)) {
+			markedSet.add(id);
+		}
+	}
+
+	const cardStates = Array.from({ length: TOTAL_BINGO_CARDS }, (_, id) => {
+		if (!selectedSet.has(id)) return -1;
+		return occurringSet.has(id) && markedSet.has(id) ? 1 : 0;
+	});
+
+	const matchedCardIds = [];
+	for (let id = 0; id < cardStates.length; id += 1) {
+		if (cardStates[id] === 1) {
+			matchedCardIds.push(id);
+		}
+	}
+
+	return {
+		boardLength: selectedSet.size,
+		markedInBoardIds: Array.from(markedSet).sort((a, b) => a - b),
+		cardStates,
+		matchedCardIds,
+		eventsMatchedSoFar: matchedCardIds.length
+	};
+}
+
+function arraysEqual(a = [], b = []) {
+	return a.length === b.length && a.every((val, idx) => val === b[idx]);
+}
 
 /**
  * Gatilho Firestore que sincroniza automaticamente `results/{playerId}.cardStates`,
  * `scores/{playerId}` (`eventsMatchedSoFar` + `matchedCardIds`) e o `status` da sessão
- * (`'live'` ou `'finished'`) sempre que `occurringEventIds` for atualizado no documento `bingo/{sessionId}`.
+ * (`'live'` caso não esteja `'finished'`) sempre que `occurringEventIds` for atualizado em `bingo/{sessionId}`.
  */
 export const syncScoresOnOccurringEvents = onDocumentUpdated(
 	'bingo/{sessionId}',
@@ -29,10 +76,7 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 		const prevEvents = beforeData?.occurringEventIds ?? [];
 		const nextEvents = afterData?.occurringEventIds ?? [];
 
-		if (
-			prevEvents.length === nextEvents.length &&
-			prevEvents.every((val, idx) => val === nextEvents[idx])
-		) {
+		if (arraysEqual(prevEvents, nextEvents)) {
 			return;
 		}
 
@@ -43,46 +87,31 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 
 		const batch = db.batch();
 		const timestamp = FieldValue.serverTimestamp();
-		let hasCompletedBoard = false;
 		let anyResultChanged = false;
-		const completedPlayers = [];
 
 		for (const playerDoc of resultsSnap.docs) {
 			const playerData = playerDoc.data();
 			const prevStates = Array.isArray(playerData.cardStates) ? playerData.cardStates : [];
-			const cardStates = [...prevStates];
-			const matchedCardIds = [];
-			let playerDiff = false;
+			const progress = evaluateBoardProgress(
+				playerData,
+				playerData.markedCardIds ?? [],
+				occurringSet
+			);
+			const nextBingoClaimed =
+				Boolean(playerData.bingoClaimed) &&
+				progress.boardLength === PLAYER_BOARD_SIZE &&
+				progress.eventsMatchedSoFar === progress.boardLength;
 
-			for (let id = 0; id < cardStates.length; id += 1) {
-				if (cardStates[id] !== -1) {
-					const nextState = occurringSet.has(id) ? 1 : 0;
-					if (cardStates[id] !== nextState) {
-						playerDiff = true;
-					}
-					cardStates[id] = nextState;
-					if (cardStates[id] === 1) {
-						matchedCardIds.push(id);
-					}
-				}
-			}
+			const statesChanged = !arraysEqual(prevStates, progress.cardStates);
+			const claimChanged = Boolean(playerData.bingoClaimed) !== nextBingoClaimed;
 
-			const playerName = playerData.playerName ?? playerDoc.id;
-
-			if (matchedCardIds.length >= PLAYER_BOARD_SIZE) {
-				hasCompletedBoard = true;
-				completedPlayers.push({
-					playerId: playerDoc.id,
-					playerName,
-					eventsMatchedSoFar: matchedCardIds.length,
-					matchedCardIds
-				});
-			}
-
-			if (playerDiff) {
+			if (statesChanged || claimChanged) {
 				anyResultChanged = true;
+				const playerName = playerData.playerName ?? playerDoc.id;
+
 				batch.update(playerDoc.ref, {
-					cardStates,
+					cardStates: progress.cardStates,
+					bingoClaimed: nextBingoClaimed,
 					nameLocked: true,
 					updatedAt: timestamp
 				});
@@ -95,8 +124,9 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 						playerName,
 						participantType: playerData.participantType ?? 'individual',
 						teamId: playerData.teamId ?? null,
-						eventsMatchedSoFar: matchedCardIds.length,
-						matchedCardIds,
+						eventsMatchedSoFar: progress.eventsMatchedSoFar,
+						matchedCardIds: progress.matchedCardIds,
+						bingoClaimed: nextBingoClaimed,
 						updatedAt: timestamp
 					},
 					{ merge: true }
@@ -105,7 +135,7 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 		}
 
 		const nextStatus =
-			hasCompletedBoard || afterData.status === 'finished'
+			afterData.status === 'finished'
 				? 'finished'
 				: nextEvents.length > 0
 					? 'live'
@@ -143,40 +173,145 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 			createdAt: timestamp
 		});
 
-		if (completedPlayers.length > 0 && statusChanged && nextStatus === 'finished') {
-			const winnerNames = completedPlayers
-				.map((p) => `${p.playerName} (${p.playerId})`)
-				.join(', ');
-			batch.set(logsCol.doc(`log_${timestampMs + 1}_cf_bingo`), {
-				id: `log_${timestampMs + 1}_cf_bingo`,
+		await batch.commit();
+	}
+);
+
+/**
+ * Gatilho Firestore idempotente que reconcilia `cardStates`, `scores/{playerId}` e o encerramento
+ * por reivindicação de Bingo quando `markedCardIds` é atualizado em `bingo/{sessionId}/results/{playerId}`.
+ */
+export const syncScoresOnPlayerMarkUpdated = onDocumentUpdated(
+	'bingo/{sessionId}/results/{playerId}',
+	async (event) => {
+		const beforeData = event.data?.before.data();
+		const afterData = event.data?.after.data();
+		if (!beforeData || !afterData) return;
+
+		const prevMarked = Array.isArray(beforeData.markedCardIds) ? beforeData.markedCardIds : [];
+		const nextMarked = Array.isArray(afterData.markedCardIds) ? afterData.markedCardIds : [];
+		if (arraysEqual(prevMarked, nextMarked)) return;
+
+		const sessionId = event.params.sessionId;
+		const playerId = event.params.playerId;
+		const sessionRef = db.collection('bingo').doc(sessionId);
+		const scoreRef = sessionRef.collection('scores').doc(playerId);
+
+		const [sessionSnap, scoreSnap] = await Promise.all([sessionRef.get(), scoreRef.get()]);
+		if (!sessionSnap.exists) return;
+
+		const sessionData = sessionSnap.data() ?? {};
+		const occurringSet = new Set(sessionData.occurringEventIds ?? []);
+		const prevProgress = evaluateBoardProgress(beforeData, prevMarked, occurringSet);
+		const nextProgress = evaluateBoardProgress(afterData, nextMarked, occurringSet);
+
+		const filledBoardLength = nextProgress.boardLength;
+		const isBingoClaim =
+			sessionData.status === 'live' &&
+			filledBoardLength === PLAYER_BOARD_SIZE &&
+			prevProgress.eventsMatchedSoFar === filledBoardLength - 1 &&
+			nextProgress.eventsMatchedSoFar === filledBoardLength;
+		const nextBingoClaimed =
+			isBingoClaim ||
+			(Boolean(afterData.bingoClaimed) &&
+				filledBoardLength === PLAYER_BOARD_SIZE &&
+				nextProgress.eventsMatchedSoFar === filledBoardLength);
+
+		const currentScore = scoreSnap.exists ? scoreSnap.data() : null;
+		const statesSynced = arraysEqual(afterData.cardStates ?? [], nextProgress.cardStates);
+		const scoreSynced =
+			currentScore &&
+			currentScore.eventsMatchedSoFar === nextProgress.eventsMatchedSoFar &&
+			arraysEqual(currentScore.matchedCardIds ?? [], nextProgress.matchedCardIds) &&
+			Boolean(currentScore.bingoClaimed) === nextBingoClaimed;
+		const statusSynced = !isBingoClaim || sessionData.status === 'finished';
+
+		if (
+			statesSynced &&
+			scoreSynced &&
+			statusSynced &&
+			Boolean(afterData.bingoClaimed) === nextBingoClaimed
+		) {
+			return;
+		}
+
+		const batch = db.batch();
+		const timestamp = FieldValue.serverTimestamp();
+		const playerName = afterData.playerName ?? playerId;
+
+		batch.update(event.data.after.ref, {
+			markedCardIds: nextProgress.markedInBoardIds,
+			cardStates: nextProgress.cardStates,
+			bingoClaimed: nextBingoClaimed,
+			updatedAt: timestamp
+		});
+
+		batch.set(
+			scoreRef,
+			{
+				playerId,
+				playerName,
+				participantType: afterData.participantType ?? 'individual',
+				teamId: afterData.teamId ?? null,
+				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+				matchedCardIds: nextProgress.matchedCardIds,
+				bingoClaimed: nextBingoClaimed,
+				updatedAt: timestamp
+			},
+			{ merge: true }
+		);
+
+		if (isBingoClaim && sessionData.status !== 'finished') {
+			const now = new Date();
+			const timestampMs = now.getTime();
+			const timestampIso = now.toISOString();
+			const logsCol = sessionRef.collection('logs');
+
+			batch.update(sessionRef, {
+				status: 'finished',
+				updatedAt: timestamp
+			});
+
+			batch.set(logsCol.doc(`log_${timestampMs}_cf_bingo`), {
+				id: `log_${timestampMs}_cf_bingo`,
 				sessionId,
 				type: 'board_completed',
 				label: 'Fechamento de cartela',
-				message: `[Cloud Function] Fechamento de cartela (${PLAYER_BOARD_SIZE}/${PLAYER_BOARD_SIZE}) detectado para: ${winnerNames}.`,
+				message: `[Cloud Function] Bingo reivindicado por '${playerName}' (${playerId}) ao marcar o último acerto (${filledBoardLength}/${filledBoardLength}).`,
 				details: {
 					source: 'cloud_function',
-					winners: completedPlayers
+					winners: [
+						{
+							playerId,
+							playerName,
+							eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
+							matchedCardIds: nextProgress.matchedCardIds,
+							bingoClaimed: true
+						}
+					]
+				},
+				timestampIso,
+				timestampMs,
+				seq: 1,
+				createdAt: timestamp
+			});
+
+			batch.set(logsCol.doc(`log_${timestampMs + 1}_cf_finish`), {
+				id: `log_${timestampMs + 1}_cf_finish`,
+				sessionId,
+				type: 'session_finished',
+				label: 'Encerramento de sessão',
+				message: `[Cloud Function] Sessão '${sessionId}' finalizada após reivindicação de Bingo por '${playerName}'.`,
+				details: {
+					source: 'cloud_function',
+					reason: 'bingo_claimed',
+					status: 'finished',
+					playerId,
+					playerName
 				},
 				timestampIso,
 				timestampMs: timestampMs + 1,
 				seq: 2,
-				createdAt: timestamp
-			});
-			batch.set(logsCol.doc(`log_${timestampMs + 2}_cf_finish`), {
-				id: `log_${timestampMs + 2}_cf_finish`,
-				sessionId,
-				type: 'session_finished',
-				label: 'Encerramento de sessão',
-				message: `[Cloud Function] Sessão '${sessionId}' encerrada automaticamente após fechamento de cartela.`,
-				details: {
-					source: 'cloud_function',
-					reason: 'board_completed',
-					status: nextStatus,
-					winners: completedPlayers
-				},
-				timestampIso,
-				timestampMs: timestampMs + 2,
-				seq: 3,
 				createdAt: timestamp
 			});
 		}
