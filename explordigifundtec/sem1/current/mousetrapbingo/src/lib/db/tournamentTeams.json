@@ -1,0 +1,134 @@
+[
+	{
+		"id": "rolls_rato",
+		"name": "Rolls-Rato",
+		"shortCode": "RRT",
+		"category": "Oficial"
+	},
+	{
+		"id": "tom_jerry",
+		"name": "Tom e Jerry",
+		"shortCode": "TJR",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratmotion",
+		"name": "Ratmotion",
+		"shortCode": "RMT",
+		"category": "Oficial"
+	},
+	{
+		"id": "grupo_simons",
+		"name": "Grupo Simons",
+		"shortCode": "GSI",
+		"category": "Oficial"
+	},
+	{
+		"id": "mouse_motors",
+		"name": "mouse motors",
+		"shortCode": "MMR",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratoeira_gt",
+		"name": "Ratoeira GT",
+		"shortCode": "RGT",
+		"category": "Oficial"
+	},
+	{
+		"id": "speed_mteam",
+		"name": "SPEED MOUSE TEAM",
+		"shortCode": "SMT",
+		"category": "Oficial"
+	},
+	{
+		"id": "apex_mousetrap",
+		"name": "Apex Mousetrap",
+		"shortCode": "APM",
+		"category": "Oficial"
+	},
+	{
+		"id": "ctrl_alt_del",
+		"name": "Ctrl Alt Del",
+		"shortCode": "CAD",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratoeira_movel",
+		"name": "Ratoeira Móvel",
+		"shortCode": "RMV",
+		"category": "Oficial"
+	},
+	{
+		"id": "fundao",
+		"name": "Fundão",
+		"shortCode": "FND",
+		"category": "Oficial"
+	},
+	{
+		"id": "trap_mechanics",
+		"name": "Trap Mechanics",
+		"shortCode": "TMC",
+		"category": "Oficial"
+	},
+	{
+		"id": "quinta_serie",
+		"name": "Quinta série",
+		"shortCode": "QSR",
+		"category": "Oficial"
+	},
+	{
+		"id": "engenharia_movimento",
+		"name": "Engenharia em Movimento",
+		"shortCode": "EEM",
+		"category": "Oficial"
+	},
+	{
+		"id": "aston_mouse",
+		"name": "Aston mouse",
+		"shortCode": "ASM",
+		"category": "Oficial"
+	},
+	{
+		"id": "hooke_motors",
+		"name": "Hooke Motors",
+		"shortCode": "HKM",
+		"category": "Oficial"
+	},
+	{
+		"id": "relampago_mcqueen",
+		"name": "Relâmpago McQueen",
+		"shortCode": "RMQ",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratatouilles",
+		"name": "Ratatouilles",
+		"shortCode": "RTT",
+		"category": "Oficial"
+	},
+	{
+		"id": "engenheiros_pampas",
+		"name": "Engenheiros dos Pampas",
+		"shortCode": "EDP",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratatudos",
+		"name": "Ratatudos",
+		"shortCode": "RTD",
+		"category": "Oficial"
+	},
+	{
+		"id": "speed_racer",
+		"name": "Speed Racer",
+		"shortCode": "SPR",
+		"category": "Oficial"
+	},
+	{
+		"id": "ratoeira_relampago",
+		"name": "Ratoeira Relâmpago",
+		"shortCode": "RRL",
+		"category": "Oficial"
+	}
+]

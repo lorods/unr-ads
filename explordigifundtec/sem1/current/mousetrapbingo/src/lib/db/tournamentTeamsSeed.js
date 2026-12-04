@@ -1,3 +1,5 @@
+import tournamentTeamsData from './tournamentTeams.json' with { type: 'json' };
+
 /**
  * Tipos possíveis de participação no Mousetrap Bingo (CHECKPOINT 4f):
  * - `team`: representa uma equipe inscrita no torneio de carrinhos-ratoeira
@@ -17,61 +19,12 @@ export const PARTICIPATION_CREDIT_DISCLAIMER =
 
 /**
  * Catálogo base das equipes inscritas no torneio de carrinhos-ratoeira (Mousetrap Racing),
- * disponibilizado para seleção quando o botão toggle de participação indica representação de equipe.
+ * carregado a partir do arquivo portátil `src/lib/db/tournamentTeams.json` e disponibilizado
+ * para seleção quando o botão toggle de participação indica representação de equipe.
  */
-export const REGISTERED_TOURNAMENT_TEAMS = Object.freeze([
-	{
-		id: 'rolls_rato',
-		name: 'Rolls-Rato',
-		shortCode: 'RRT',
-		category: 'Oficial'
-	},
-	{
-		id: 'tom_jerry',
-		name: 'Tom e Jerry',
-		shortCode: 'TJR',
-		category: 'Oficial'
-	},
-	{
-		id: 'ratmotion',
-		name: 'Ratmotion',
-		shortCode: 'RMT',
-		category: 'Oficial'
-	},
-	{
-		id: 'grupo_simons',
-		name: 'Grupo Simons',
-		shortCode: 'GSI',
-		category: 'Oficial'
-	},
-	{
-		id: 'mouse_motors',
-		name: 'mouse motors',
-		shortCode: 'MMR',
-		category: 'Oficial'
-	},
-	{
-		id: 'ratoeira_gt',
-		name: 'Ratoeira GT',
-		shortCode: 'RGT',
-		category: 'Oficial'
-	},
-	{
-		id: 'speed_mteam',
-		name: 'SPEED MOUSE TEAM',
-		shortCode: 'SMT',
-		category: 'Oficial'
-	},
-	{
-		id: 'apex_mousetrap',
-		name: 'Apex Mousetrap',
-		shortCode: 'APM',
-		category: 'Oficial'
-	},
-	{
-
-	}
-]);
+export const REGISTERED_TOURNAMENT_TEAMS = Object.freeze(
+	tournamentTeamsData.map((team) => Object.freeze({ ...team }))
+);
 
 /**
  * Busca uma equipe inscrita pelo seu `id`.
@@ -82,7 +35,7 @@ export const REGISTERED_TOURNAMENT_TEAMS = Object.freeze([
 export function findRegisteredTeamById(teamId, teamsCatalog = REGISTERED_TOURNAMENT_TEAMS) {
 	if (!teamId || typeof teamId !== 'string') return null;
 	const cleanId = teamId.trim().toLowerCase();
-	return teamsCatalog.find((t) => t.id.toLowerCase() === cleanId) ?? null;
+	return teamsCatalog.find((t) => t?.id?.toLowerCase() === cleanId) ?? null;
 }
 
 /**
@@ -94,7 +47,7 @@ export function findRegisteredTeamById(teamId, teamsCatalog = REGISTERED_TOURNAM
 export function findRegisteredTeamByName(teamName, teamsCatalog = REGISTERED_TOURNAMENT_TEAMS) {
 	if (!teamName || typeof teamName !== 'string') return null;
 	const cleanName = teamName.trim().toLowerCase();
-	return teamsCatalog.find((t) => t.name.trim().toLowerCase() === cleanName) ?? null;
+	return teamsCatalog.find((t) => t?.name?.trim().toLowerCase() === cleanName) ?? null;
 }
 
 /**
