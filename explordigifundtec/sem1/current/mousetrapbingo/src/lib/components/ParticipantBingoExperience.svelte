@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import {onMount} from 'svelte';
 	import {
 		BINGO_CARDS_SEED,
 		PLAYER_BOARD_SIZE,
@@ -29,10 +29,10 @@
 		validateParticipantRegistration,
 		validateTournamentTeamAvailability
 	} from '$lib/db/participantValidation.js';
-	import { isFirebaseConfigured } from '$lib/firebase/client.js';
+	import {isFirebaseConfigured} from '$lib/firebase/client.js';
 
 	/** @type {{ initialTab?: 'session' | 'board_inspector' | 'history' }} */
-	let { initialTab = 'session' } = $props();
+	let {initialTab = 'session'} = $props();
 
 	const GUEST_BOARD_CACHE_KEY = 'mousetrapbingo_guest_board_cache';
 
@@ -49,8 +49,8 @@
 		sessionId: DEFAULT_SESSION_ID,
 		persistenceMode: !isFirebaseConfigured ? 'local' : 'firestore',
 		session: null,
-		registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({ ...t })),
-		cards: BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] })),
+		registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({...t})),
+		cards: BINGO_CARDS_SEED.map((c) => ({...c, cardexcludes: [...c.cardexcludes]})),
 		results: [],
 		leaderboard: [],
 		winners: [],
@@ -71,7 +71,7 @@
 	let showNewIndividualNameField = $state(false);
 	let newCustomParticipantName = $state('');
 	let newIndividualNameError = $state('');
-	let passphraseInput = $state('');
+	let passwdInput = $state('');
 	let dialogServerError = $state('');
 	let teamRegistrationError = $state('');
 	let dialogSubmitting = $state(false);
@@ -114,9 +114,9 @@
 
 	let isSessionUnavailable = $derived(
 		hasPendingSessionChange ||
-			sessionValidationStatus !== 'exists' ||
-			!snapshot.initialized ||
-			snapshot.sessionId !== normalizedSessionInput
+		sessionValidationStatus !== 'exists' ||
+		!snapshot.initialized ||
+		snapshot.sessionId !== normalizedSessionInput
 	);
 
 	let currentSessionStatus = $derived(
@@ -172,7 +172,7 @@
 				badge: 'ESTÁGIO B & C — SESSÃO EM LOBBY (AGUARDANDO INÍCIO "LIVE")',
 				title: 'Lobby da sessão ativo! Monte sua cartela enquanto aguarda o início ("live")',
 				description:
-					'A sessão recebeu o estado "lobby". Forneça seu nome de equipe/usuário e passphrase para montar sua cartela de 10 eventos. O nome permanece editável até a sessão receber o estado "live".'
+					'A sessão recebeu o estado "lobby". Forneça seu nome de equipe/usuário e senha para montar sua cartela de 10 eventos. O nome permanece editável até a sessão receber o estado "live".'
 			};
 		}
 		if (currentSessionStatus === SESSION_STATUS.LIVE) {
@@ -212,14 +212,14 @@
 	// Validação reativa de originalidade (75% das palavras) para participação avulsa (Requisito F)
 	let clientOriginalityCheck = $derived.by(() => {
 		if (dialogMode === 'reaccess') {
-			return { valid: true, error: null, conflictingName: null, similarityRatio: 0 };
+			return {valid: true, error: null, conflictingName: null, similarityRatio: 0};
 		}
 		if (participantType !== PARTICIPANT_TYPE.INDIVIDUAL) {
-			return { valid: true, error: null, conflictingName: null, similarityRatio: 0 };
+			return {valid: true, error: null, conflictingName: null, similarityRatio: 0};
 		}
 		const trimmed = customParticipantName.trim();
 		if (!trimmed) {
-			return { valid: false, error: null, conflictingName: null, similarityRatio: 0 };
+			return {valid: false, error: null, conflictingName: null, similarityRatio: 0};
 		}
 		return validateParticipantNameOriginality(trimmed, getEffectiveSessionParticipants(), {
 			excludePlayerId: existingRegisteredIndividualMatch?.playerId ?? null,
@@ -250,11 +250,11 @@
 
 	let newIndividualOriginalityCheck = $derived.by(() => {
 		if (!showNewIndividualNameField || participantType !== PARTICIPANT_TYPE.INDIVIDUAL) {
-			return { valid: true, error: null, conflictingName: null, similarityRatio: 0 };
+			return {valid: true, error: null, conflictingName: null, similarityRatio: 0};
 		}
 		const trimmedNew = newCustomParticipantName.trim();
 		if (!trimmedNew) {
-			return { valid: false, error: null, conflictingName: null, similarityRatio: 0 };
+			return {valid: false, error: null, conflictingName: null, similarityRatio: 0};
 		}
 		return validateParticipantNameOriginality(trimmedNew, getEffectiveSessionParticipants(), {
 			excludePlayerId: existingRegisteredIndividualMatch?.playerId ?? null,
@@ -589,7 +589,7 @@
 					const activeId = connectedParticipant.playerId;
 					const found = nextSnap.results.find((r) => r.playerId === activeId);
 					if (found && Array.isArray(found.cardStates)) {
-						const { selectedCardIds } = extractBoardSelectionFromStates(found.cardStates);
+						const {selectedCardIds} = extractBoardSelectionFromStates(found.cardStates);
 						const incomingSignature = selectedCardIds.join(',');
 						const isPlayerSwitch = lastSyncedPlayerId !== activeId;
 						const isExternalBoardUpdate =
@@ -639,7 +639,7 @@
 		);
 	}
 
-	async function validateSessionOnBlur({ notifyIfMissing = true } = {}) {
+	async function validateSessionOnBlur({notifyIfMissing = true} = {}) {
 		const cleanSessionId = (sessionId || DEFAULT_SESSION_ID).trim() || DEFAULT_SESSION_ID;
 		if (sessionId !== cleanSessionId) {
 			sessionId = cleanSessionId;
@@ -719,7 +719,7 @@
 	onMount(() => {
 		hydrateGuestBoardFromCache(BINGO_CARDS_SEED);
 		connectDatabase(sessionId);
-		validateSessionOnBlur({ notifyIfMissing: false });
+		validateSessionOnBlur({notifyIfMissing: false});
 		return () => {
 			if (unsubscribeSnapshot) unsubscribeSnapshot();
 		};
@@ -734,13 +734,13 @@
 				(connectedParticipant.playerName &&
 					r.playerName &&
 					r.playerName.trim().toLowerCase() ===
-						connectedParticipant.playerName.trim().toLowerCase())
+					connectedParticipant.playerName.trim().toLowerCase())
 		);
 		return alreadyInResults ? snapshot.results : [...snapshot.results, connectedParticipant];
 	}
 
 	async function validateSelectedTeamOnClientAndServer(teamIdToCheck = selectedTeamId) {
-		if (dialogMode !== 'register' || isAvulsoToggleRight) return { valid: true };
+		if (dialogMode !== 'register' || isAvulsoToggleRight) return {valid: true};
 
 		const chosenTeam = REGISTERED_TOURNAMENT_TEAMS.find((t) => t.id === teamIdToCheck) ?? null;
 		const effectiveParticipants = getEffectiveSessionParticipants();
@@ -761,26 +761,26 @@
 		try {
 			const response = await fetch('/api/bingo/participant', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {'Content-Type': 'application/json'},
 				body: JSON.stringify({
 					action: 'validate_team',
 					sessionId: snapshot.sessionId,
 					selectedTeamId: teamIdToCheck,
 					participantName: chosenTeam?.name ?? '',
-					selectedTeam: chosenTeam ? { ...chosenTeam } : null,
+					selectedTeam: chosenTeam ? {...chosenTeam} : null,
 					existingParticipants: effectiveParticipants
 				})
 			});
 			const payload = await response.json();
 			if ((!response.ok || !payload.ok) && selectedTeamId === teamIdToCheck) {
 				teamRegistrationError = payload?.error ?? TEAM_ALREADY_REGISTERED_ERROR_MESSAGE;
-				return { valid: false, error: teamRegistrationError };
+				return {valid: false, error: teamRegistrationError};
 			}
 		} catch {
 			// Mantém o resultado da validação client-side caso o servidor não responda
 		}
 
-		return { valid: clientCheck.valid, error: teamRegistrationError || null };
+		return {valid: clientCheck.valid, error: teamRegistrationError || null};
 	}
 
 	function handleToggleParticipationType() {
@@ -858,14 +858,14 @@
 		const oldIndividualName = customParticipantName.trim();
 		const effectiveParticipants = getEffectiveSessionParticipants();
 
-		const cleanPassphrase = passphraseInput.trim();
+		const cleanPasswd = passwdInput.trim();
 		const existingExactSameIndividual =
 			targetType === PARTICIPANT_TYPE.INDIVIDUAL ? existingRegisteredIndividualMatch : null;
 
 		const isRenamingExistingIndividual = Boolean(
 			dialogMode === 'register' &&
-				targetType === PARTICIPANT_TYPE.INDIVIDUAL &&
-				existingExactSameIndividual
+			targetType === PARTICIPANT_TYPE.INDIVIDUAL &&
+			existingExactSameIndividual
 		);
 
 		if (isRenamingExistingIndividual && !showNewIndividualNameField) {
@@ -907,8 +907,8 @@
 				participantType: targetType,
 				participantName: candidateName,
 				selectedTeamId: targetType === PARTICIPANT_TYPE.TEAM ? selectedTeamId : '',
-				selectedTeam: targetType === PARTICIPANT_TYPE.TEAM && chosenTeam ? { ...chosenTeam } : null,
-				passphrase: cleanPassphrase,
+				selectedTeam: targetType === PARTICIPANT_TYPE.TEAM && chosenTeam ? {...chosenTeam} : null,
+				passwd: cleanPasswd,
 				sessionStatus: currentSessionStatus,
 				existingParticipants: effectiveParticipants,
 				excludePlayerId: existingExactSameIndividual?.playerId ?? null
@@ -930,8 +930,8 @@
 			}
 		}
 
-		if (cleanPassphrase.length < 4) {
-			dialogServerError = 'A passphrase deve possuir pelo menos 4 caracteres.';
+		if (cleanPasswd.length < 4) {
+			dialogServerError = 'A senha deve possuir pelo menos 4 caracteres.';
 			return;
 		}
 
@@ -941,25 +941,25 @@
 			const existingMatch = isRenamingExistingIndividual
 				? existingExactSameIndividual
 				: snapshot.results.find(
-						(r) =>
-							(targetType === PARTICIPANT_TYPE.TEAM &&
-								selectedTeamId &&
-								(r.teamId === selectedTeamId ||
-									r.playerId === selectedTeamId ||
-									r.playerId === `team_${selectedTeamId}`)) ||
-							(r.playerName &&
-								r.playerName.trim().toLowerCase() === candidateName.trim().toLowerCase())
-					);
+					(r) =>
+						(targetType === PARTICIPANT_TYPE.TEAM &&
+							selectedTeamId &&
+							(r.teamId === selectedTeamId ||
+								r.playerId === selectedTeamId ||
+								r.playerId === `team_${selectedTeamId}`)) ||
+						(r.playerName &&
+							r.playerName.trim().toLowerCase() === candidateName.trim().toLowerCase())
+				);
 
 			const isSameAsConnected = Boolean(
 				connectedParticipant &&
-					((existingMatch && existingMatch.playerId === connectedParticipant.playerId) ||
-						(targetType === PARTICIPANT_TYPE.TEAM &&
-							connectedParticipant.teamId &&
-							connectedParticipant.teamId === selectedTeamId) ||
-						(connectedParticipant.playerName &&
-							connectedParticipant.playerName.trim().toLowerCase() ===
-								candidateName.trim().toLowerCase()))
+				((existingMatch && existingMatch.playerId === connectedParticipant.playerId) ||
+					(targetType === PARTICIPANT_TYPE.TEAM &&
+						connectedParticipant.teamId &&
+						connectedParticipant.teamId === selectedTeamId) ||
+					(connectedParticipant.playerName &&
+						connectedParticipant.playerName.trim().toLowerCase() ===
+						candidateName.trim().toLowerCase()))
 			);
 			const isSwitchingToAnotherParticipant = Boolean(
 				connectedParticipant && !isSameAsConnected
@@ -967,7 +967,7 @@
 
 			const existingMatchBoard =
 				Array.isArray(existingMatch?.selectedCardIds) &&
-				existingMatch.selectedCardIds.length === PLAYER_BOARD_SIZE
+					existingMatch.selectedCardIds.length === PLAYER_BOARD_SIZE
 					? existingMatch.selectedCardIds
 					: Array.isArray(existingMatch?.cardStates)
 						? extractBoardSelectionFromStates(existingMatch.cardStates).selectedCardIds
@@ -998,7 +998,7 @@
 
 			const response = await fetch('/api/bingo/participant', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {'Content-Type': 'application/json'},
 				body: JSON.stringify({
 					action: dialogMode === 'reaccess' ? 'reaccess' : 'register',
 					sessionId: snapshot.sessionId,
@@ -1018,8 +1018,8 @@
 					participantName: candidateName,
 					selectedTeamId: targetType === PARTICIPANT_TYPE.TEAM ? selectedTeamId : null,
 					selectedTeam:
-						targetType === PARTICIPANT_TYPE.TEAM && chosenTeam ? { ...chosenTeam } : null,
-					passphrase: cleanPassphrase,
+						targetType === PARTICIPANT_TYPE.TEAM && chosenTeam ? {...chosenTeam} : null,
+					passwd: cleanPasswd,
 					selectedCardIds: initialBoardForTarget,
 					existingParticipants: effectiveParticipants,
 					storedCredentials:
@@ -1052,12 +1052,12 @@
 				snapshot.results.find((r) => r.playerId === payload.playerId) ??
 				(isRenamingExistingIndividual
 					? snapshot.results.find(
-							(r) => r.playerId === existingExactSameIndividual?.playerId
-						)
+						(r) => r.playerId === existingExactSameIndividual?.playerId
+					)
 					: null);
 			const targetExistingBoard =
 				Array.isArray(targetExistingRecord?.selectedCardIds) &&
-				targetExistingRecord.selectedCardIds.length === PLAYER_BOARD_SIZE
+					targetExistingRecord.selectedCardIds.length === PLAYER_BOARD_SIZE
 					? targetExistingRecord.selectedCardIds
 					: Array.isArray(targetExistingRecord?.cardStates)
 						? extractBoardSelectionFromStates(targetExistingRecord.cardStates).selectedCardIds
@@ -1067,10 +1067,10 @@
 				targetExistingBoard.length === PLAYER_BOARD_SIZE
 					? [...targetExistingBoard]
 					: Array.isArray(payload.boardView?.selectedCardIds) &&
-						  payload.boardView.selectedCardIds.length === PLAYER_BOARD_SIZE
+						payload.boardView.selectedCardIds.length === PLAYER_BOARD_SIZE
 						? [...payload.boardView.selectedCardIds]
 						: Array.isArray(payload.result?.selectedCardIds) &&
-							  payload.result.selectedCardIds.length === PLAYER_BOARD_SIZE
+							payload.result.selectedCardIds.length === PLAYER_BOARD_SIZE
 							? [...payload.result.selectedCardIds]
 							: [...initialBoardForTarget];
 
@@ -1174,7 +1174,7 @@
 			}
 
 			showIdentityDialog = false;
-			passphraseInput = '';
+			passwdInput = '';
 			showFeedback(
 				dialogMode === 'reaccess'
 					? `Cartela de '${payload.playerName}' reacessada com sucesso via autenticação criptografada!`
@@ -1222,7 +1222,7 @@
 
 			fetch('/api/bingo/participant', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {'Content-Type': 'application/json'},
 				body: JSON.stringify({
 					action: 'update_board',
 					sessionId: snapshot.sessionId,
@@ -1233,7 +1233,7 @@
 					selectedCardIds: sortedCards,
 					existingParticipants: snapshot.results
 				})
-			}).catch(() => {});
+			}).catch(() => { });
 		} catch {
 			// Mantém o estado local caso a persistência automática falhe
 		}
@@ -1300,7 +1300,7 @@
 						playerId: connectedParticipant.playerId,
 						markedCardIds: nextMarked
 					})
-					.catch(() => {});
+					.catch(() => { });
 			}
 		}
 
@@ -1375,7 +1375,7 @@
 
 			await fetch('/api/bingo/participant', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: {'Content-Type': 'application/json'},
 				body: JSON.stringify({
 					action: 'update_board',
 					sessionId: snapshot.sessionId,
@@ -1482,7 +1482,7 @@
 			if (dbInstance.useLocalFallback) {
 				fetch('/api/bingo/participant', {
 					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
+					headers: {'Content-Type': 'application/json'},
 					body: JSON.stringify({
 						action: 'mark_cards',
 						sessionId: snapshot.sessionId,
@@ -1494,7 +1494,7 @@
 						markedCardIds: nextMarked,
 						existingParticipants: participantsBeforeMark
 					})
-				}).catch(() => {});
+				}).catch(() => { });
 			}
 
 			if (updated?.bingoClaimed) {
@@ -1653,7 +1653,7 @@
 		authMarkedCardIds = [];
 		persistConnectedParticipant(snapshot.sessionId, null);
 		hydrateGuestBoardFromCache(snapshot.cards);
-		showFeedback('Você desconectou sua sessão local. Use "Reacessar Cartela" com sua passphrase quando quiser voltar.', 'info');
+		showFeedback('Você desconectou sua sessão local. Use "Reacessar Cartela" com sua senha quando quiser voltar.', 'info');
 	}
 </script>
 
@@ -1665,7 +1665,7 @@
 			<div>
 				<h1>Mousetrap Racing Bingo — Central do Participante</h1>
 				<a href="/admin" class="btn btn-sm btn-outline" style="text-decoration: none;">
-				⚙️ Painel Admin
+					⚙️ Painel Admin
 				</a>
 				<p class="subtitle">
 					Experiência multi-SPA completa para equipes inscritas e participantes avulsos em tempo real
@@ -1677,40 +1677,39 @@
 			<div class="session-switcher-group">
 				<label class="session-switcher {sessionValidationStatus === 'missing' ? 'session-missing' : ''}">
 					<span>Sessão Ativa:</span>
-					<input
-						type="text"
-						bind:value={sessionId}
-						onchange={() => validateSessionOnBlur({ notifyIfMissing: true })}
-						onblur={() => validateSessionOnBlur({ notifyIfMissing: true })}
-						onkeydown={(e) => {
-							if (e.key === 'Enter') e.currentTarget.blur();
-						}}
-						placeholder="default"
-						aria-invalid={sessionValidationStatus === 'missing'}
+					<input type="text" bind:value={sessionId} onchange={()=> validateSessionOnBlur({ notifyIfMissing:
+					true })}
+					onblur={() => validateSessionOnBlur({ notifyIfMissing: true })}
+					onkeydown={(e) => {
+					if (e.key === 'Enter') e.currentTarget.blur();
+					}}
+					placeholder="default"
+					aria-invalid={sessionValidationStatus === 'missing'}
 					/>
 				</label>
 				{#if sessionValidationStatus === 'missing'}
-					<span class="session-validation-tag missing" role="alert">
-						✕ Sessão inexistente — edições bloqueadas
-					</span>
+				<span class="session-validation-tag missing" role="alert">
+					✕ Sessão inexistente — edições bloqueadas
+				</span>
 				{:else if hasPendingSessionChange || sessionValidationStatus === 'checking'}
-					<span class="session-validation-tag checking">
-						⏳ Validando existência ao sair do campo...
-					</span>
+				<span class="session-validation-tag checking">
+					⏳ Validando existência ao sair do campo...
+				</span>
 				{/if}
 			</div>
 
-			<div class="status-pill status-{isSessionUnavailable ? 'uninitialized' : (currentSessionStatus ?? 'uninitialized')}">
+			<div
+				class="status-pill status-{isSessionUnavailable ? 'uninitialized' : (currentSessionStatus ?? 'uninitialized')}">
 				{#if isSessionUnavailable}
-					◌ SESSÃO INEXISTENTE / AGUARDANDO CRIAÇÃO
+				◌ SESSÃO INEXISTENTE / AGUARDANDO CRIAÇÃO
 				{:else if currentSessionStatus === SESSION_STATUS.CREATED}
-					◌ CRIADA (PRÉ-LOBBY)
+				◌ CRIADA (PRÉ-LOBBY)
 				{:else if currentSessionStatus === SESSION_STATUS.LOBBY}
-					◐ EM LOBBY (ABERTA)
+				◐ EM LOBBY (ABERTA)
 				{:else if currentSessionStatus === SESSION_STATUS.LIVE}
-					● EM ANDAMENTO (LIVE)
+				● EM ANDAMENTO (LIVE)
 				{:else}
-					■ FINALIZADA (FINISHED)
+				■ FINALIZADA (FINISHED)
 				{/if}
 			</div>
 		</div>
@@ -1719,114 +1718,99 @@
 	<!-- NAVEGAÇÃO MULTI-SPA INTERNA E BARRA DE IDENTIDADE -->
 	<nav class="spa-navbar" aria-label="Navegação da Experiência Multi-SPA">
 		<div class="spa-tabs">
-			<button
-				type="button"
-				class="spa-tab {activeSpaView === 'session' ? 'active' : ''}"
-				onclick={() => (activeSpaView = 'session')}
-			>
+			<button type="button" class="spa-tab {activeSpaView === 'session' ? 'active' : ''}" onclick={()=>
+				(activeSpaView = 'session')}
+				>
 				🎯 1. Ciclo da Sessão & Minha Cartela
 			</button>
-			<button
-				type="button"
-				class="spa-tab {activeSpaView === 'board_inspector' ? 'active' : ''}"
-				onclick={() => (activeSpaView = 'board_inspector')}
-			>
-				🔍 2. Situação Completa dos 20 Cards ({situationalBoard.markedAndOccurred.length}/{PLAYER_BOARD_SIZE} marcados e ocorridos)
+			<button type="button" class="spa-tab {activeSpaView === 'board_inspector' ? 'active' : ''}" onclick={()=>
+				(activeSpaView = 'board_inspector')}
+				>
+				🔍 2. Situação Completa dos 20 Cards ({situationalBoard.markedAndOccurred.length}/{PLAYER_BOARD_SIZE}
+				marcados e ocorridos)
 			</button>
-			<button
-				type="button"
-				class="spa-tab {activeSpaView === 'history' ? 'active' : ''}"
-				onclick={() => {
-					activeSpaView = 'history';
-					refreshPreviousSessionsHistory();
+			<button type="button" class="spa-tab {activeSpaView === 'history' ? 'active' : ''}" onclick={()=> {
+				activeSpaView = 'history';
+				refreshPreviousSessionsHistory();
 				}}
-			>
+				>
 				📜 3. Resultados de Sessões Anteriores ({previousSessions.length})
 			</button>
 		</div>
 
 		<div class="identity-cluster">
 			{#if isViewingAuthenticatedBoard && connectedParticipant}
-				<div class="connected-badge">
-					<span class="type-tag">
-						{connectedParticipant.participantType === PARTICIPANT_TYPE.TEAM
-							? '🏁 Equipe'
-							: '👤 Avulso'}
-					</span>
-					<strong>{currentPlayerRecord?.playerName ?? connectedParticipant.playerName}</strong>
-					{#if nameIsLockedBySession}
-						<span class="lock-pill" title="Nome inalterável pois a sessão já recebeu o estado live">
-							🔒 Nome Fixado
-						</span>
-					{/if}
-				</div>
-				{#if !nameIsLockedBySession}
-					<button
-						type="button"
-						class="btn btn-sm btn-secondary"
-						disabled={!canMutateDb}
-						onclick={() => openIdentityModal('register')}
-					>
-						✏️ Alterar Nome / Equipe
-					</button>
+			<div class="connected-badge">
+				<span class="type-tag">
+					{connectedParticipant.participantType === PARTICIPANT_TYPE.TEAM
+					? '🏁 Equipe'
+					: '👤 Avulso'}
+				</span>
+				<strong>{currentPlayerRecord?.playerName ?? connectedParticipant.playerName}</strong>
+				{#if nameIsLockedBySession}
+				<span class="lock-pill" title="Nome inalterável pois a sessão já recebeu o estado live">
+					🔒 Nome Fixado
+				</span>
 				{/if}
-				<button
-					type="button"
-					class="btn btn-sm btn-outline"
-					disabled={!canMutateDb}
-					onclick={() => openIdentityModal('reaccess')}
+			</div>
+			{#if !nameIsLockedBySession}
+			<button type="button" class="btn btn-sm btn-secondary" disabled={!canMutateDb} onclick={()=>
+				openIdentityModal('register')}
 				>
-					🔑 Trocar / Reacessar
-				</button>
-				<button type="button" class="btn btn-sm btn-ghost" onclick={handleDisconnectParticipant}>
-					Sair
-				</button>
+				✏️ Alterar Nome / Equipe
+			</button>
+			{/if}
+			<button type="button" class="btn btn-sm btn-outline" disabled={!canMutateDb} onclick={()=>
+				openIdentityModal('reaccess')}
+				>
+				🔑 Trocar / Reacessar
+			</button>
+			<button type="button" class="btn btn-sm btn-ghost" onclick={handleDisconnectParticipant}>
+				Sair
+			</button>
 			{:else}
-				<button
-					type="button"
-					class="btn btn-sm btn-primary"
-					disabled={!canMutateDb}
-					onclick={() => openIdentityModal('register')}
+			<button type="button" class="btn btn-sm btn-primary" disabled={!canMutateDb} onclick={()=>
+				openIdentityModal('register')}
 				>
-					🔐 Ingressar / Cadastrar Equipe ou Usuário
-				</button>
-				<button
-					type="button"
-					class="btn btn-sm btn-secondary"
-					disabled={!canMutateDb}
-					onclick={() => openIdentityModal('reaccess')}
+				🔐 Ingressar / cadastrar equipe ou usuário
+			</button>
+			<button type="button" class="btn btn-sm btn-secondary" disabled={!canMutateDb} onclick={()=>
+				openIdentityModal('reaccess')}
 				>
-					🔄 Reacessar Cartela com Passphrase
-				</button>
+				🔄 Reacessar cartela com senha
+			</button>
 			{/if}
 		</div>
 	</nav>
 
 	{#if feedbackMessage}
-		<div class="alert alert-{feedbackType}" role="status">
-			<span>{feedbackMessage}</span>
-			<button type="button" class="alert-close" onclick={() => (feedbackMessage = '')}>✕</button>
-		</div>
+	<div class="alert alert-{feedbackType}" role="status">
+		<span>{feedbackMessage}</span>
+		<button type="button" class="alert-close" onclick={()=> (feedbackMessage = '')}>✕</button>
+	</div>
 	{/if}
 
 	<!-- STEPPER DO CICLO DE VIDA DA SESSÃO (REQUISITOS A, B, C, D) -->
 	<section class="lifecycle-banner" aria-label="Estágio atual do ciclo de vida da sessão">
 		<div class="lifecycle-steps-row">
-			<div class="step-item {lifecycleStage.stepIndex === 1 ? 'current' : lifecycleStage.stepIndex > 1 ? 'done' : ''}">
+			<div
+				class="step-item {lifecycleStage.stepIndex === 1 ? 'current' : lifecycleStage.stepIndex > 1 ? 'done' : ''}">
 				<span class="step-num">a</span>
 				<div>
 					<strong>Espera por Criação</strong>
 					<small>Até receber "lobby"</small>
 				</div>
 			</div>
-			<div class="step-item {lifecycleStage.stepIndex === 2 ? 'current' : lifecycleStage.stepIndex > 2 ? 'done' : ''}">
+			<div
+				class="step-item {lifecycleStage.stepIndex === 2 ? 'current' : lifecycleStage.stepIndex > 2 ? 'done' : ''}">
 				<span class="step-num">b</span>
 				<div>
 					<strong>Ativação ("lobby")</strong>
 					<small>Ingresso e montagem</small>
 				</div>
 			</div>
-			<div class="step-item {lifecycleStage.stepIndex === 3 ? 'current' : lifecycleStage.stepIndex > 3 ? 'done' : ''}">
+			<div
+				class="step-item {lifecycleStage.stepIndex === 3 ? 'current' : lifecycleStage.stepIndex > 3 ? 'done' : ''}">
 				<span class="step-num">c</span>
 				<div>
 					<strong>Início ("live")</strong>
@@ -1853,958 +1837,857 @@
 	<!-- SPA VIEW 1: CICLO DA SESSÃO & MINHA CARTELA (REQUISITOS A, B, C, D, E, F) -->
 	<!-- ========================================================================= -->
 	{#if activeSpaView === 'session'}
-		{#if isSessionUnavailable}
-			<!-- ESTÁGIO A: ESPERA POR CRIAÇÃO DA PRÓXIMA SESSÃO -->
-			<section class="card-panel waiting-creation-panel">
-				<div class="waiting-icon">⏳</div>
-				<h3>Espera ativa pela criação da sessão (<code>bingo/{normalizedSessionInput}</code>)</h3>
+	{#if isSessionUnavailable}
+	<!-- ESTÁGIO A: ESPERA POR CRIAÇÃO DA PRÓXIMA SESSÃO -->
+	<section class="card-panel waiting-creation-panel">
+		<div class="waiting-icon">⏳</div>
+		<h3>Espera ativa pela criação da sessão (<code>bingo/{normalizedSessionInput}</code>)</h3>
+		<p>
+			A sessão <strong>{normalizedSessionInput}</strong> ainda não foi criada pelo administrador.
+			Enquanto o campo <strong>Sessão Ativa</strong> apontar para uma sessão inexistente,
+			alterações na cartela em cache e no banco de dados permanecem bloqueadas.
+		</p>
+		<div class="waiting-actions">
+			<button type="button" class="btn btn-secondary" onclick={()=> {
+				activeSpaView = 'history';
+				refreshPreviousSessionsHistory();
+				}}
+				>
+				📜 Ver Resultados das Sessões Anteriores
+			</button>
+			<a href="/admin" class="btn btn-outline" style="text-decoration: none;">
+				⚙️ Ir ao Painel Admin para Criar Sessão
+			</a>
+		</div>
+	</section>
+	{/if}
+
+	{#if snapshot.completedPlayers.length > 0 || currentSessionStatus === SESSION_STATUS.FINISHED}
+	<div class="winners-banner">
+		<div class="trophy-icon">🏆</div>
+		<div>
+			<strong>
+				{currentSessionStatus === SESSION_STATUS.FINISHED
+				? `SESSÃO '${snapshot.sessionId.toUpperCase()}' FINALIZADA!`
+				: 'FECHAMENTO DE CARTELA REGISTRADO!'}
+			</strong>
+			{#if snapshot.winners.length > 0}
+			<p>
+				Líder(es) / Vencedor(es) da sessão:
+				{snapshot.winners
+				.map((w) => `${w.playerName} (${w.eventsMatchedSoFar}/${PLAYER_BOARD_SIZE} acertos)`)
+				.join(', ')}
+			</p>
+			{:else}
+			<p>Sessão encerrada sem jogadores com acertos contabilizados.</p>
+			{/if}
+		</div>
+	</div>
+	{/if}
+
+	<div class="main-session-grid">
+		<!-- COLUNA ESQUERDA: MONTAGEM, MARCAÇÃO E SITUAÇÃO ATUAL DA CARTELA DO PARTICIPANTE -->
+		<div class="board-column">
+			{#if !isViewingAuthenticatedBoard}
+			<section class="card-panel auth-prompt-card">
+				<h3>🔐 Identifique sua Equipe ou Participação Avulsa</h3>
 				<p>
-					A sessão <strong>{normalizedSessionInput}</strong> ainda não foi criada pelo administrador.
-					Enquanto o campo <strong>Sessão Ativa</strong> apontar para uma sessão inexistente,
-					alterações na cartela em cache e no banco de dados permanecem bloqueadas.
+					{#if isSessionUnavailable}
+					{sessionValidationMsg ||
+					buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+					)}
+					{:else}
+					Você está montando sua <strong>cartela temporária em cache</strong> (sem autenticação).
+					Ao autenticar-se nesta sessão ou em outra sessão existente, sua seleção e marcações do
+					cache serão transferidas para sua participação autenticada.
+					{/if}
 				</p>
-				<div class="waiting-actions">
-					<button
-						type="button"
-						class="btn btn-secondary"
-						onclick={() => {
-							activeSpaView = 'history';
-							refreshPreviousSessionsHistory();
-						}}
-					>
-						📜 Ver Resultados das Sessões Anteriores
+				<div class="auth-prompt-buttons">
+					<button type="button" class="btn btn-primary" disabled={!canMutateDb} onclick={()=>
+						openIdentityModal('register')}
+						>
+						➕ Cadastrar Equipe / Participante Avulso
 					</button>
-					<a href="/admin" class="btn btn-outline" style="text-decoration: none;">
-						⚙️ Ir ao Painel Admin para Criar Sessão
-					</a>
+					<button type="button" class="btn btn-secondary" disabled={!canMutateDb} onclick={()=>
+						openIdentityModal('reaccess')}
+						>
+						🔑 Já tenho Cartela — Reacessar com senha
+					</button>
 				</div>
 			</section>
-		{/if}
+			{/if}
 
-		{#if snapshot.completedPlayers.length > 0 || currentSessionStatus === SESSION_STATUS.FINISHED}
-			<div class="winners-banner">
-				<div class="trophy-icon">🏆</div>
-				<div>
-					<strong>
-						{currentSessionStatus === SESSION_STATUS.FINISHED
-							? `SESSÃO '${snapshot.sessionId.toUpperCase()}' FINALIZADA!`
-							: 'FECHAMENTO DE CARTELA REGISTRADO!'}
-					</strong>
-					{#if snapshot.winners.length > 0}
-						<p>
-							Líder(es) / Vencedor(es) da sessão:
-							{snapshot.winners
-								.map((w) => `${w.playerName} (${w.eventsMatchedSoFar}/${PLAYER_BOARD_SIZE} acertos)`)
-								.join(', ')}
-						</p>
-					{:else}
-						<p>Sessão encerrada sem jogadores com acertos contabilizados.</p>
-					{/if}
-				</div>
-			</div>
-		{/if}
-
-		<div class="main-session-grid">
-			<!-- COLUNA ESQUERDA: MONTAGEM, MARCAÇÃO E SITUAÇÃO ATUAL DA CARTELA DO PARTICIPANTE -->
-			<div class="board-column">
-				{#if !isViewingAuthenticatedBoard}
-					<section class="card-panel auth-prompt-card">
-						<h3>🔐 Identifique sua Equipe ou Participação Avulsa</h3>
-						<p>
+			<!-- RESUMO SITUACIONAL EM TEMPO REAL DO PARTICIPANTE CONECTADO (REQUISITO E) -->
+			<section class="card-panel">
+				<div class="panel-header">
+					<div>
+						<h2>
 							{#if isSessionUnavailable}
-								{sessionValidationMsg ||
-									buildMissingSessionErrorMsg(
-										normalizedSessionInput,
-										'a cartela em cache ou itens do banco de dados'
-									)}
+							🔒 Cartela Bloqueada — Sessão Inexistente (<code>{normalizedSessionInput}</code>)
+							{:else if !isViewingAuthenticatedBoard}
+							📦 Cartela Temporária em Cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							escolhidos)
+							{:else if canEditBoardSelection}
+							🛠️ Montagem e Marcação da Sua Cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							escolhidos)
 							{:else}
-								Você está montando sua <strong>cartela temporária em cache</strong> (sem autenticação).
-								Ao autenticar-se nesta sessão ou em outra sessão existente, sua seleção e marcações do
-								cache serão transferidas para sua participação autenticada.
+							🎯 Sua Cartela em Tempo Real — {connectedParticipant?.playerName ?? 'Visitante'}
+							{/if}
+						</h2>
+						<p class="panel-desc">
+							{#if isSessionUnavailable}
+							Nenhuma edição na cartela em cache nem gravação no banco é permitida até você informar
+							uma sessão já criada no campo <strong>Sessão Ativa</strong> (validado ao sair do campo).
+							{:else if !isViewingAuthenticatedBoard}
+							Cartela salva em cache independente de autenticação (mesmo com a sessão atual em
+							<code>"{currentSessionStatus}"</code>). Ela será transferida somente quando você se
+							autenticar em uma sessão existente.
+							{:else if canEditBoardSelection}
+							Enquanto a sessão está em <code>"{currentSessionStatus}"</code> (antes de
+							<code>"live"</code>), escolha seus 10 cards e salve sua cartela. Você também já pode
+							marcar/consultar qualquer card.
+							{:else if isSessionFinished}
+							Sessão encerrada (<code>"finished"</code>): a marcação de cartas na cartela está
+							bloqueada. Confira abaixo quais cards escolhidos, marcados e não marcados se
+							concretizaram.
+							{:else}
+							Sessão em estado <code>"{currentSessionStatus}"</code>: clique em qualquer um dos seus
+							10 cards escolhidos abaixo para <strong>marcar ou desmarcar manualmente</strong> e
+							conferir quais se concretizaram.
 							{/if}
 						</p>
-						<div class="auth-prompt-buttons">
-							<button
-								type="button"
-								class="btn btn-primary"
-								disabled={!canMutateDb}
-								onclick={() => openIdentityModal('register')}
-							>
-								➕ Cadastrar Equipe / Participante Avulso
-							</button>
-							<button
-								type="button"
-								class="btn btn-secondary"
-								disabled={!canMutateDb}
-								onclick={() => openIdentityModal('reaccess')}
-							>
-								🔑 Já tenho Cartela — Reacessar com Passphrase
-							</button>
-						</div>
-					</section>
+					</div>
+
+					{#if canEditBoardSelection}
+					<div class="board-builder-actions">
+						<button type="button" class="btn btn-sm btn-outline" disabled={!canEditBoardSelection}
+							onclick={handleRandomizeDraftBoard}>
+							🎲 Sortear 10 Cartas Válidas
+						</button>
+						<button type="button" class="btn btn-sm btn-primary" disabled={busyAction !=='' || !canMutateDb
+							|| activeSelectedCardIds.length !==PLAYER_BOARD_SIZE || !draftSelectionValidation.valid}
+							onclick={handleSaveMountedBoard}>
+							{isViewingAuthenticatedBoard
+							? '💾 Salvar Cartela no Banco'
+							: '🔐 Autenticar e Transferir Cartela'}
+						</button>
+					</div>
+					{/if}
+				</div>
+
+				{#if isSessionUnavailable}
+				<div class="conflict-alert" role="alert">
+					🔒 {sessionValidationMsg ||
+					buildMissingSessionErrorMsg(
+					normalizedSessionInput,
+					'a cartela em cache ou itens do banco de dados'
+					)}
+				</div>
+				{:else if !isViewingAuthenticatedBoard && hasGuestCacheDraft}
+				<div class="cache-info-banner">
+					📦 Cartela temporária salva em cache local. Autentique-se nesta sessão ou troque para outra
+					sessão existente e autentique-se para transferir esta cartela.
+				</div>
 				{/if}
 
-				<!-- RESUMO SITUACIONAL EM TEMPO REAL DO PARTICIPANTE CONECTADO (REQUISITO E) -->
-				<section class="card-panel">
-					<div class="panel-header">
-						<div>
-							<h2>
-								{#if isSessionUnavailable}
-									🔒 Cartela Bloqueada — Sessão Inexistente (<code>{normalizedSessionInput}</code>)
-								{:else if !isViewingAuthenticatedBoard}
-									📦 Cartela Temporária em Cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE} escolhidos)
-								{:else if canEditBoardSelection}
-									🛠️ Montagem e Marcação da Sua Cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE} escolhidos)
-								{:else}
-									🎯 Sua Cartela em Tempo Real — {connectedParticipant?.playerName ?? 'Visitante'}
-								{/if}
-							</h2>
-							<p class="panel-desc">
-								{#if isSessionUnavailable}
-									Nenhuma edição na cartela em cache nem gravação no banco é permitida até você informar
-									uma sessão já criada no campo <strong>Sessão Ativa</strong> (validado ao sair do campo).
-								{:else if !isViewingAuthenticatedBoard}
-									Cartela salva em cache independente de autenticação (mesmo com a sessão atual em
-									<code>"{currentSessionStatus}"</code>). Ela será transferida somente quando você se
-									autenticar em uma sessão existente.
-								{:else if canEditBoardSelection}
-									Enquanto a sessão está em <code>"{currentSessionStatus}"</code> (antes de
-									<code>"live"</code>), escolha seus 10 cards e salve sua cartela. Você também já pode
-									marcar/consultar qualquer card.
-								{:else if isSessionFinished}
-									Sessão encerrada (<code>"finished"</code>): a marcação de cartas na cartela está
-									bloqueada. Confira abaixo quais cards escolhidos, marcados e não marcados se
-									concretizaram.
-								{:else}
-									Sessão em estado <code>"{currentSessionStatus}"</code>: clique em qualquer um dos seus
-									10 cards escolhidos abaixo para <strong>marcar ou desmarcar manualmente</strong> e
-									conferir quais se concretizaram.
-								{/if}
-							</p>
-						</div>
+				<!-- MÉTRICAS SITUACIONAIS EXIGIDAS NO REQUISITO E -->
+				<div class="situational-metrics-grid">
+					<div class="sit-metric chosen">
+						<span class="sit-label">Cards Escolhidos</span>
+						<strong>{situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE}</strong>
+					</div>
+					<div class="sit-metric unselected">
+						<span class="sit-label">Cards Não Selecionados</span>
+						<strong>{situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS -
+							PLAYER_BOARD_SIZE}</strong>
+					</div>
+					<div class="sit-metric marked-hit">
+						<span class="sit-label">Marcados & Concretizados</span>
+						<strong>{situationalBoard.markedAndOccurred.length}</strong>
+					</div>
+					<div class="sit-metric marked-pending">
+						<span class="sit-label">Marcados & Não Ocorridos</span>
+						<strong>{situationalBoard.markedAndNotOccurred.length}</strong>
+					</div>
+					<div class="sit-metric unmarked-hit">
+						<span class="sit-label">Não Marcados & Concretizados</span>
+						<strong>{situationalBoard.unmarkedAndOccurred.length}</strong>
+					</div>
+					<div class="sit-metric unselected-hit">
+						<span class="sit-label">Não Selecionados & Ocorridos</span>
+						<strong>{situationalBoard.unselectedAndOccurred.length}</strong>
+					</div>
+				</div>
 
-						{#if canEditBoardSelection}
-							<div class="board-builder-actions">
-								<button
-									type="button"
-									class="btn btn-sm btn-outline"
-									disabled={!canEditBoardSelection}
-									onclick={handleRandomizeDraftBoard}
-								>
-									🎲 Sortear 10 Cartas Válidas
-								</button>
-								<button
-									type="button"
-									class="btn btn-sm btn-primary"
-									disabled={busyAction !== '' ||
-										!canMutateDb ||
-										activeSelectedCardIds.length !== PLAYER_BOARD_SIZE ||
-										!draftSelectionValidation.valid}
-									onclick={handleSaveMountedBoard}
-								>
-									{isViewingAuthenticatedBoard
-										? '💾 Salvar Cartela no Banco'
-										: '🔐 Autenticar e Transferir Cartela'}
-								</button>
-							</div>
-						{/if}
+				{#if !draftSelectionValidation.valid && canEditBoardSelection}
+				<div class="conflict-alert">
+					⚠️ Conflito de exclusão mútua (<code>cardexcludes</code>) entre os cards:
+					{draftSelectionValidation.conflicts.map(([a, b]) => `#${a} vs #${b}`).join(', ')}.
+					Desmarque um dos itens conflitantes.
+				</div>
+				{/if}
+
+				<!-- LISTA 1: OS 10 CARDS ESCOLHIDOS NA CARTELA DO PARTICIPANTE -->
+				<div class="board-section-block">
+					<div class="sub-header">
+						<h3>
+							✅ Seus Cards Escolhidos na Cartela ({situationalBoard.chosenCards.length} /
+							{PLAYER_BOARD_SIZE})
+						</h3>
+						<small>
+							{#if isSessionFinished}
+							Sessão encerrada ("finished") — a marcação de cartas na cartela não é mais permitida.
+							{:else}
+							Clique em "✅ Marcar / Desmarcar" para registrar sua marcação manual na cartela.
+							{/if}
+						</small>
 					</div>
 
-					{#if isSessionUnavailable}
-						<div class="conflict-alert" role="alert">
-							🔒 {sessionValidationMsg ||
-								buildMissingSessionErrorMsg(
-									normalizedSessionInput,
-									'a cartela em cache ou itens do banco de dados'
-								)}
-						</div>
-					{:else if !isViewingAuthenticatedBoard && hasGuestCacheDraft}
-						<div class="cache-info-banner">
-							📦 Cartela temporária salva em cache local. Autentique-se nesta sessão ou troque para outra
-							sessão existente e autentique-se para transferir esta cartela.
-						</div>
-					{/if}
-
-					<!-- MÉTRICAS SITUACIONAIS EXIGIDAS NO REQUISITO E -->
-					<div class="situational-metrics-grid">
-						<div class="sit-metric chosen">
-							<span class="sit-label">Cards Escolhidos</span>
-							<strong>{situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE}</strong>
-						</div>
-						<div class="sit-metric unselected">
-							<span class="sit-label">Cards Não Selecionados</span>
-							<strong>{situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS - PLAYER_BOARD_SIZE}</strong>
-						</div>
-						<div class="sit-metric marked-hit">
-							<span class="sit-label">Marcados & Concretizados</span>
-							<strong>{situationalBoard.markedAndOccurred.length}</strong>
-						</div>
-						<div class="sit-metric marked-pending">
-							<span class="sit-label">Marcados & Não Ocorridos</span>
-							<strong>{situationalBoard.markedAndNotOccurred.length}</strong>
-						</div>
-						<div class="sit-metric unmarked-hit">
-							<span class="sit-label">Não Marcados & Concretizados</span>
-							<strong>{situationalBoard.unmarkedAndOccurred.length}</strong>
-						</div>
-						<div class="sit-metric unselected-hit">
-							<span class="sit-label">Não Selecionados & Ocorridos</span>
-							<strong>{situationalBoard.unselectedAndOccurred.length}</strong>
-						</div>
-					</div>
-
-					{#if !draftSelectionValidation.valid && canEditBoardSelection}
-						<div class="conflict-alert">
-							⚠️ Conflito de exclusão mútua (<code>cardexcludes</code>) entre os cards:
-							{draftSelectionValidation.conflicts.map(([a, b]) => `#${a} vs #${b}`).join(', ')}.
-							Desmarque um dos itens conflitantes.
-						</div>
-					{/if}
-
-					<!-- LISTA 1: OS 10 CARDS ESCOLHIDOS NA CARTELA DO PARTICIPANTE -->
-					<div class="board-section-block">
-						<div class="sub-header">
-							<h3>
-								✅ Seus Cards Escolhidos na Cartela ({situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE})
-							</h3>
-							<small>
-								{#if isSessionFinished}
-									Sessão encerrada ("finished") — a marcação de cartas na cartela não é mais permitida.
-								{:else}
-									Clique em "✅ Marcar / Desmarcar" para registrar sua marcação manual na cartela.
-								{/if}
-							</small>
-						</div>
-
-						<div class="player-cards-grid">
-							{#each situationalBoard.chosenCards as card (card.id)}
-								{@const isClosingClaimCandidate =
-									isViewingAuthenticatedBoard &&
-									currentSessionStatus === SESSION_STATUS.LIVE &&
-									situationalBoard.chosenCards.length === PLAYER_BOARD_SIZE &&
-									situationalBoard.markedAndOccurred.length ===
-										situationalBoard.chosenCards.length - 1 &&
-									!card.isMarked &&
-									card.hasOccurred}
-								<article
-									class="bingo-card chosen-card status-{card.statusKey} {card.isMarked
+					<div class="player-cards-grid">
+						{#each situationalBoard.chosenCards as card (card.id)}
+						{@const isClosingClaimCandidate =
+						isViewingAuthenticatedBoard &&
+						currentSessionStatus === SESSION_STATUS.LIVE &&
+						situationalBoard.chosenCards.length === PLAYER_BOARD_SIZE &&
+						situationalBoard.markedAndOccurred.length ===
+						situationalBoard.chosenCards.length - 1 &&
+						!card.isMarked &&
+						card.hasOccurred}
+						<article class="bingo-card chosen-card status-{card.statusKey} {card.isMarked
 										? 'is-marked'
-										: ''} {card.hasOccurred ? 'has-occurred' : ''}"
-								>
-									<div class="card-top-bar">
-										<span class="card-number">#{card.id}</span>
-										<code class="card-alias">{card.alias}</code>
-										<span class="situation-pill pill-{card.statusKey}">
-											{#if card.isMarked && card.hasOccurred}
-												✓ Marcado & Concretizado
-											{:else if card.isMarked && !card.hasOccurred}
-												📌 Marcado (Não ocorreu)
-											{:else if !card.isMarked && card.hasOccurred}
-												⚡ Ocorreu (Não marcado)
-											{:else}
-												⏳ Aguardando
-											{/if}
-										</span>
-									</div>
+										: ''} {card.hasOccurred ? 'has-occurred' : ''}">
+							<div class="card-top-bar">
+								<span class="card-number">#{card.id}</span>
+								<code class="card-alias">{card.alias}</code>
+								<span class="situation-pill pill-{card.statusKey}">
+									{#if card.isMarked && card.hasOccurred}
+									✓ Marcado & Concretizado
+									{:else if card.isMarked && !card.hasOccurred}
+									📌 Marcado (Não ocorreu)
+									{:else if !card.isMarked && card.hasOccurred}
+									⚡ Ocorreu (Não marcado)
+									{:else}
+									⏳ Aguardando
+									{/if}
+								</span>
+							</div>
 
-									<p class="card-description">{card.guireptext}</p>
+							<p class="card-description">{card.guireptext}</p>
 
-									<div class="card-actions-row">
-										<button
-											type="button"
-											class="btn btn-sm {card.isMarked
+							<div class="card-actions-row">
+								<button type="button" class="btn btn-sm {card.isMarked
 												? 'btn-marked-active'
 												: isClosingClaimCandidate
 													? 'btn-bingo-claim'
-													: 'btn-outline'}"
-											disabled={busyAction !== '' || !canToggleCardMarks}
-											onclick={() => handleToggleManualMark(card.id)}
-										>
-											{#if isSessionFinished}
-												{card.isMarked
-													? '🔒 Marcado por Você (Sessão Encerrada)'
-													: '🔒 Sessão Encerrada (Marcação Bloqueada)'}
-											{:else if isClosingClaimCandidate}
-												🏆 Marcar & Reivindicar BINGO!
-											{:else}
-												{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
-											{/if}
-										</button>
-
-										{#if canEditBoardSelection}
-											<button
-												type="button"
-												class="btn btn-sm btn-ghost"
-												disabled={!canEditBoardSelection}
-												onclick={() => handleToggleDraftCard(card.id)}
-											>
-												✕ Remover da Cartela
-											</button>
-										{/if}
-									</div>
-								</article>
-							{/each}
-						</div>
-					</div>
-
-					<!-- LISTA 2: OS 10 CARDS NÃO SELECIONADOS PELO PARTICIPANTE -->
-					<div class="board-section-block unselected-block">
-						<div class="sub-header">
-							<h3>
-								🚫 Cards Não Selecionados na Sua Cartela ({situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS - PLAYER_BOARD_SIZE})
-							</h3>
-							<small>
-								{#if canEditBoardSelection}
-									Clique em "+ Incluir na Cartela" caso queira substituir um card.
-								{:else if isSessionUnavailable}
-									Edições bloqueadas enquanto a sessão selecionada não existir.
-								{:else}
-									Exibindo quais eventos fora da sua cartela se concretizaram ou não durante a sessão.
-								{/if}
-							</small>
-						</div>
-
-						<div class="player-cards-grid unselected-grid">
-							{#each situationalBoard.unselectedCards as card (card.id)}
-								<article
-									class="bingo-card unselected-card {card.hasOccurred ? 'has-occurred' : ''}"
-								>
-									<div class="card-top-bar">
-										<span class="card-number">#{card.id}</span>
-										<code class="card-alias">{card.alias}</code>
-										<span class="situation-pill {card.hasOccurred ? 'pill-unselected-occurred' : 'pill-muted'}">
-											{card.hasOccurred
-												? '⚡ Concretizado (Fora da cartela)'
-												: 'Não selecionado • Não ocorreu'}
-										</span>
-									</div>
-
-									<p class="card-description">{card.guireptext}</p>
-
-									{#if canEditBoardSelection}
-										<div class="card-actions-row">
-											<button
-												type="button"
-												class="btn btn-sm btn-outline"
-												disabled={!canEditBoardSelection}
-												onclick={() => handleToggleDraftCard(card.id)}
-											>
-												+ Incluir na Cartela
-											</button>
-										</div>
+													: 'btn-outline'}" disabled={busyAction !=='' || !canToggleCardMarks} onclick={()=>
+									handleToggleManualMark(card.id)}
+									>
+									{#if isSessionFinished}
+									{card.isMarked
+									? '🔒 Marcado por Você (Sessão Encerrada)'
+									: '🔒 Sessão Encerrada (Marcação Bloqueada)'}
+									{:else if isClosingClaimCandidate}
+									🏆 Marcar & Reivindicar BINGO!
+									{:else}
+									{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
 									{/if}
-								</article>
-							{/each}
-						</div>
+								</button>
+
+								{#if canEditBoardSelection}
+								<button type="button" class="btn btn-sm btn-ghost" disabled={!canEditBoardSelection}
+									onclick={()=> handleToggleDraftCard(card.id)}
+									>
+									✕ Remover da Cartela
+								</button>
+								{/if}
+							</div>
+						</article>
+						{/each}
 					</div>
-				</section>
-			</div>
+				</div>
 
-			<!-- COLUNA DIREITA: PLACAR AO VIVO DA SESSÃO & ACESSO RÁPIDO AO HISTÓRICO -->
-			<aside class="sidebar-column">
-				<section class="card-panel">
-					<div class="panel-header">
-						<div>
-							<h2>🏆 Placar da Sessão Atual (<code>{snapshot.sessionId}</code>)</h2>
-							<p class="panel-desc">
-								Classificação oficial em tempo real pelos acertos validados nas cartelas da sessão.
-							</p>
-						</div>
-					</div>
-
-					{#if snapshot.leaderboard.length === 0}
-						<div class="empty-state-box">
-							<p>Nenhuma equipe ou usuário cadastrado nesta sessão ainda.</p>
-						</div>
-					{:else}
-						<div class="leaderboard-stack">
-							{#each snapshot.leaderboard as entry, idx (entry.playerId)}
-								{@const isMe = connectedParticipant?.playerId === entry.playerId}
-								{@const isBingo =
-									Boolean(entry.bingoClaimed) ||
-									(isSessionFinished && entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
-								<div class="leader-row {isMe ? 'is-me' : ''} {isBingo ? 'is-bingo' : ''}">
-									<div class="leader-info">
-										<span class="leader-rank">#{idx + 1}</span>
-										<div>
-											<strong>
-												{entry.playerName}
-												{#if isMe}
-													<span class="you-tag">VOCÊ</span>
-												{/if}
-											</strong>
-											<small>
-												{entry.participantType === PARTICIPANT_TYPE.TEAM
-													? '🏁 Equipe Inscrita'
-													: '👤 Participante Avulso'}
-											</small>
-										</div>
-									</div>
-									<div class="leader-score">
-										<strong>{entry.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE}</strong>
-										{#if isBingo}
-											<span class="bingo-tag">BINGO!</span>
-										{/if}
-									</div>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				</section>
-
-				<section class="card-panel">
-					<div class="panel-header">
-						<div>
-							<h2>📜 Sessões Anteriores</h2>
-							<p class="panel-desc">
-								Consulte resultados e pontuações anteriores de todas as equipes e usuários.
-							</p>
-						</div>
-						<button
-							type="button"
-							class="btn btn-sm btn-outline"
-							onclick={() => {
-								activeSpaView = 'history';
-								refreshPreviousSessionsHistory();
-							}}
-						>
-							Ver Tudo ({previousSessions.length})
-						</button>
+				<!-- LISTA 2: OS 10 CARDS NÃO SELECIONADOS PELO PARTICIPANTE -->
+				<div class="board-section-block unselected-block">
+					<div class="sub-header">
+						<h3>
+							🚫 Cards Não Selecionados na Sua Cartela ({situationalBoard.unselectedCards.length} /
+							{TOTAL_BINGO_CARDS - PLAYER_BOARD_SIZE})
+						</h3>
+						<small>
+							{#if canEditBoardSelection}
+							Clique em "+ Incluir na Cartela" caso queira substituir um card.
+							{:else if isSessionUnavailable}
+							Edições bloqueadas enquanto a sessão selecionada não existir.
+							{:else}
+							Exibindo quais eventos fora da sua cartela se concretizaram ou não durante a sessão.
+							{/if}
+						</small>
 					</div>
 
-					{#if previousSessions.length === 0}
-						<div class="empty-state-box">
-							<p>Nenhuma sessão anterior encontrada no armazenamento atual.</p>
-							<button
-								type="button"
-								class="btn btn-sm btn-secondary"
-								disabled={busyAction !== '' || !canMutateDb}
-								onclick={handleSeedPreviousSessionsDemo}
-							>
-								🧪 Carregar 2 Sessões Anteriores de Demonstração
-							</button>
-						</div>
-					{:else}
-						<div class="mini-history-list">
-							{#each previousSessions.slice(0, 4) as hist (hist.sessionId)}
-								<div class="mini-history-item">
-									<div>
-										<strong>{hist.sessionId}</strong>
-										<span class="mini-status status-{hist.status}">{hist.status.toUpperCase()}</span>
-									</div>
-									<small>
-										{hist.leaderboard.length} participante(s) •
-										{hist.occurringEventIds.length} ocorrência(s)
-									</small>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				</section>
-			</aside>
+					<div class="player-cards-grid unselected-grid">
+						{#each situationalBoard.unselectedCards as card (card.id)}
+						<article class="bingo-card unselected-card {card.hasOccurred ? 'has-occurred' : ''}">
+							<div class="card-top-bar">
+								<span class="card-number">#{card.id}</span>
+								<code class="card-alias">{card.alias}</code>
+								<span
+									class="situation-pill {card.hasOccurred ? 'pill-unselected-occurred' : 'pill-muted'}">
+									{card.hasOccurred
+									? '⚡ Concretizado (Fora da cartela)'
+									: 'Não selecionado • Não ocorreu'}
+								</span>
+							</div>
+
+							<p class="card-description">{card.guireptext}</p>
+
+							{#if canEditBoardSelection}
+							<div class="card-actions-row">
+								<button type="button" class="btn btn-sm btn-outline" disabled={!canEditBoardSelection}
+									onclick={()=> handleToggleDraftCard(card.id)}
+									>
+									+ Incluir na Cartela
+								</button>
+							</div>
+							{/if}
+						</article>
+						{/each}
+					</div>
+				</div>
+			</section>
 		</div>
+
+		<!-- COLUNA DIREITA: PLACAR AO VIVO DA SESSÃO & ACESSO RÁPIDO AO HISTÓRICO -->
+		<aside class="sidebar-column">
+			<section class="card-panel">
+				<div class="panel-header">
+					<div>
+						<h2>🏆 Placar da Sessão Atual (<code>{snapshot.sessionId}</code>)</h2>
+						<p class="panel-desc">
+							Classificação oficial em tempo real pelos acertos validados nas cartelas da sessão.
+						</p>
+					</div>
+				</div>
+
+				{#if snapshot.leaderboard.length === 0}
+				<div class="empty-state-box">
+					<p>Nenhuma equipe ou usuário cadastrado nesta sessão ainda.</p>
+				</div>
+				{:else}
+				<div class="leaderboard-stack">
+					{#each snapshot.leaderboard as entry, idx (entry.playerId)}
+					{@const isMe = connectedParticipant?.playerId === entry.playerId}
+					{@const isBingo =
+					Boolean(entry.bingoClaimed) ||
+					(isSessionFinished && entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
+					<div class="leader-row {isMe ? 'is-me' : ''} {isBingo ? 'is-bingo' : ''}">
+						<div class="leader-info">
+							<span class="leader-rank">#{idx + 1}</span>
+							<div>
+								<strong>
+									{entry.playerName}
+									{#if isMe}
+									<span class="you-tag">VOCÊ</span>
+									{/if}
+								</strong>
+								<small>
+									{entry.participantType === PARTICIPANT_TYPE.TEAM
+									? '🏁 Equipe Inscrita'
+									: '👤 Participante Avulso'}
+								</small>
+							</div>
+						</div>
+						<div class="leader-score">
+							<strong>{entry.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE}</strong>
+							{#if isBingo}
+							<span class="bingo-tag">BINGO!</span>
+							{/if}
+						</div>
+					</div>
+					{/each}
+				</div>
+				{/if}
+			</section>
+
+			<section class="card-panel">
+				<div class="panel-header">
+					<div>
+						<h2>📜 Sessões Anteriores</h2>
+						<p class="panel-desc">
+							Consulte resultados e pontuações anteriores de todas as equipes e usuários.
+						</p>
+					</div>
+					<button type="button" class="btn btn-sm btn-outline" onclick={()=> {
+						activeSpaView = 'history';
+						refreshPreviousSessionsHistory();
+						}}
+						>
+						Ver Tudo ({previousSessions.length})
+					</button>
+				</div>
+
+				{#if previousSessions.length === 0}
+				<div class="empty-state-box">
+					<p>Nenhuma sessão anterior encontrada no armazenamento atual.</p>
+					<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
+						onclick={handleSeedPreviousSessionsDemo}>
+						🧪 Carregar 2 Sessões Anteriores de Demonstração
+					</button>
+				</div>
+				{:else}
+				<div class="mini-history-list">
+					{#each previousSessions.slice(0, 4) as hist (hist.sessionId)}
+					<div class="mini-history-item">
+						<div>
+							<strong>{hist.sessionId}</strong>
+							<span class="mini-status status-{hist.status}">{hist.status.toUpperCase()}</span>
+						</div>
+						<small>
+							{hist.leaderboard.length} participante(s) •
+							{hist.occurringEventIds.length} ocorrência(s)
+						</small>
+					</div>
+					{/each}
+				</div>
+				{/if}
+			</section>
+		</aside>
+	</div>
 	{/if}
 
 	<!-- ========================================================================= -->
 	<!-- SPA VIEW 2: INSPETOR SITUACIONAL COMPLETO DA CARTELA (REQUISITO E)        -->
 	<!-- ========================================================================= -->
 	{#if activeSpaView === 'board_inspector'}
-		<section class="card-panel">
-			<div class="panel-header">
-				<div>
-					<h2>🔍 Consulta Situacional Completa da Cartela (20 Eventos do Catálogo)</h2>
-					<p class="panel-desc">
-						Visão consolidada mostrando cards escolhidos, cards não selecionados e quais cards
-						marcados e não marcados se concretizaram na sessão <code>{snapshot.sessionId}</code>.
-					</p>
-				</div>
-
-				<div class="filter-pills">
-					<button
-						type="button"
-						class="chip {boardFilterMode === 'all' ? 'active' : ''}"
-						onclick={() => (boardFilterMode = 'all')}
-					>
-						Todos (20)
-					</button>
-					<button
-						type="button"
-						class="chip {boardFilterMode === 'chosen' ? 'active' : ''}"
-						onclick={() => (boardFilterMode = 'chosen')}
-					>
-						Escolhidos ({situationalBoard.chosenCards.length})
-					</button>
-					<button
-						type="button"
-						class="chip {boardFilterMode === 'unselected' ? 'active' : ''}"
-						onclick={() => (boardFilterMode = 'unselected')}
-					>
-						Não Selecionados ({situationalBoard.unselectedCards.length})
-					</button>
-					<button
-						type="button"
-						class="chip {boardFilterMode === 'marked_occurred' ? 'active' : ''}"
-						onclick={() => (boardFilterMode = 'marked_occurred')}
-					>
-						Marcados & Concretizados ({situationalBoard.markedAndOccurred.length})
-					</button>
-					<button
-						type="button"
-						class="chip {boardFilterMode === 'unmarked_occurred' ? 'active' : ''}"
-						onclick={() => (boardFilterMode = 'unmarked_occurred')}
-					>
-						Não Marcados & Concretizados ({situationalBoard.unmarkedAndOccurred.length})
-					</button>
-				</div>
+	<section class="card-panel">
+		<div class="panel-header">
+			<div>
+				<h2>🔍 Consulta Situacional Completa da Cartela (20 Eventos do Catálogo)</h2>
+				<p class="panel-desc">
+					Visão consolidada mostrando cards escolhidos, cards não selecionados e quais cards
+					marcados e não marcados se concretizaram na sessão <code>{snapshot.sessionId}</code>.
+				</p>
 			</div>
 
-			<div class="inspector-table-wrap">
-				<table class="inspector-table">
-					<thead>
-						<tr>
-							<th>ID</th>
-							<th>Evento do Bingo</th>
-							<th>Na Sua Cartela?</th>
-							<th>Marcado por Você?</th>
-							<th>Concretizado na Sessão?</th>
-							<th>Diagnóstico Situacional</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each filteredInspectorCards as card (card.id)}
-							<tr>
-								<td><strong>#{card.id}</strong></td>
-								<td>
-									<div>{card.guireptext}</div>
-									<code class="card-alias">{card.alias}</code>
-								</td>
-								<td>
-									{#if card.isSelected}
-										<span class="badge-yes">✓ Escolhido</span>
-									{:else}
-										<span class="badge-no">Não selecionado (-1)</span>
-									{/if}
-								</td>
-								<td>
-									{#if card.isMarked}
-										<span class="badge-marked">📌 Marcado</span>
-									{:else}
-										<span class="badge-no">Não marcado</span>
-									{/if}
-								</td>
-								<td>
-									{#if card.hasOccurred}
-										<span class="badge-occurred">⚡ Concretizado</span>
-									{:else}
-										<span class="badge-no">Não ocorreu</span>
-									{/if}
-								</td>
-								<td><strong>{card.statusLabel}</strong></td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
+			<div class="filter-pills">
+				<button type="button" class="chip {boardFilterMode === 'all' ? 'active' : ''}" onclick={()=>
+					(boardFilterMode = 'all')}
+					>
+					Todos (20)
+				</button>
+				<button type="button" class="chip {boardFilterMode === 'chosen' ? 'active' : ''}" onclick={()=>
+					(boardFilterMode = 'chosen')}
+					>
+					Escolhidos ({situationalBoard.chosenCards.length})
+				</button>
+				<button type="button" class="chip {boardFilterMode === 'unselected' ? 'active' : ''}" onclick={()=>
+					(boardFilterMode = 'unselected')}
+					>
+					Não Selecionados ({situationalBoard.unselectedCards.length})
+				</button>
+				<button type="button" class="chip {boardFilterMode === 'marked_occurred' ? 'active' : ''}" onclick={()=>
+					(boardFilterMode = 'marked_occurred')}
+					>
+					Marcados & Concretizados ({situationalBoard.markedAndOccurred.length})
+				</button>
+				<button type="button" class="chip {boardFilterMode === 'unmarked_occurred' ? 'active' : ''}"
+					onclick={()=> (boardFilterMode = 'unmarked_occurred')}
+					>
+					Não Marcados & Concretizados ({situationalBoard.unmarkedAndOccurred.length})
+				</button>
 			</div>
-		</section>
+		</div>
+
+		<div class="inspector-table-wrap">
+			<table class="inspector-table">
+				<thead>
+					<tr>
+						<th>ID</th>
+						<th>Evento do Bingo</th>
+						<th>Na Sua Cartela?</th>
+						<th>Marcado por Você?</th>
+						<th>Concretizado na Sessão?</th>
+						<th>Diagnóstico Situacional</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each filteredInspectorCards as card (card.id)}
+					<tr>
+						<td><strong>#{card.id}</strong></td>
+						<td>
+							<div>{card.guireptext}</div>
+							<code class="card-alias">{card.alias}</code>
+						</td>
+						<td>
+							{#if card.isSelected}
+							<span class="badge-yes">✓ Escolhido</span>
+							{:else}
+							<span class="badge-no">Não selecionado (-1)</span>
+							{/if}
+						</td>
+						<td>
+							{#if card.isMarked}
+							<span class="badge-marked">📌 Marcado</span>
+							{:else}
+							<span class="badge-no">Não marcado</span>
+							{/if}
+						</td>
+						<td>
+							{#if card.hasOccurred}
+							<span class="badge-occurred">⚡ Concretizado</span>
+							{:else}
+							<span class="badge-no">Não ocorreu</span>
+							{/if}
+						</td>
+						<td><strong>{card.statusLabel}</strong></td>
+					</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
 	{/if}
 
 	<!-- ========================================================================= -->
 	<!-- SPA VIEW 3: HISTÓRICO E PONTUAÇÃO DE SESSÕES ANTERIORES (REQUISITO E)     -->
 	<!-- ========================================================================= -->
 	{#if activeSpaView === 'history'}
-		<section class="card-panel">
-			<div class="panel-header">
-				<div>
-					<h2>📜 Resultados e Pontuação das Sessões de Todas as Equipes e Usuários</h2>
-					<p class="panel-desc">
-						Consulte o placar consolidado, os vencedores, os eventos concretizados e as cartelas de
-						cada participante em todas as sessões anteriores e atuais.
-					</p>
-				</div>
-
-				<div class="history-toolbar">
-					<button
-						type="button"
-						class="btn btn-sm btn-secondary"
-						disabled={busyAction !== '' || !canMutateDb}
-						onclick={handleSeedPreviousSessionsDemo}
-					>
-						🧪 Popular 2 Sessões Anteriores de Demonstração
-					</button>
-					<button
-						type="button"
-						class="btn btn-sm btn-outline"
-						disabled={loadingHistory}
-						onclick={refreshPreviousSessionsHistory}
-					>
-						↻ Atualizar Histórico
-					</button>
-				</div>
+	<section class="card-panel">
+		<div class="panel-header">
+			<div>
+				<h2>📜 Resultados e Pontuação das Sessões de Todas as Equipes e Usuários</h2>
+				<p class="panel-desc">
+					Consulte o placar consolidado, os vencedores, os eventos concretizados e as cartelas de
+					cada participante em todas as sessões anteriores e atuais.
+				</p>
 			</div>
 
-			{#if previousSessions.length === 0}
-				<div class="empty-state-box">
-					<p>Nenhuma sessão registrada no histórico ainda.</p>
-					<small>
-						Clique em <strong>"🧪 Popular 2 Sessões Anteriores de Demonstração"</strong> acima para
-						inspecionar resultados completos de sessões anteriores.
-					</small>
+			<div class="history-toolbar">
+				<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
+					onclick={handleSeedPreviousSessionsDemo}>
+					🧪 Popular 2 Sessões Anteriores de Demonstração
+				</button>
+				<button type="button" class="btn btn-sm btn-outline" disabled={loadingHistory}
+					onclick={refreshPreviousSessionsHistory}>
+					↻ Atualizar Histórico
+				</button>
+			</div>
+		</div>
+
+		{#if previousSessions.length === 0}
+		<div class="empty-state-box">
+			<p>Nenhuma sessão registrada no histórico ainda.</p>
+			<small>
+				Clique em <strong>"🧪 Popular 2 Sessões Anteriores de Demonstração"</strong> acima para
+				inspecionar resultados completos de sessões anteriores.
+			</small>
+		</div>
+		{:else}
+		<div class="history-sessions-list">
+			{#each previousSessions as sess (sess.sessionId)}
+			{@const isExpanded = expandedHistorySessionId === sess.sessionId}
+			<article class="history-session-card">
+				<div class="history-card-header">
+					<div>
+						<div class="history-title-row">
+							<h3>Sessão: <code>{sess.sessionId}</code></h3>
+							<span class="status-pill status-{sess.status}">
+								{sess.status.toUpperCase()}
+							</span>
+						</div>
+						<p class="history-meta">
+							Participantes: <strong>{sess.leaderboard.length}</strong> •
+							Eventos concretizados: <strong>{sess.occurringEventIds.length}/{TOTAL_BINGO_CARDS}</strong>
+							•
+							Limiar: <strong>{sess.thresholdDistanceMeters}m</strong>
+						</p>
+					</div>
+
+					<button type="button" class="btn btn-sm btn-outline" onclick={()=>
+						(expandedHistorySessionId = isExpanded ? null : sess.sessionId)}
+						>
+						{isExpanded ? '▲ Ocultar Cartelas' : '▼ Ver Placar e Cartelas Detalhadas'}
+					</button>
 				</div>
-			{:else}
-				<div class="history-sessions-list">
-					{#each previousSessions as sess (sess.sessionId)}
-						{@const isExpanded = expandedHistorySessionId === sess.sessionId}
-						<article class="history-session-card">
-							<div class="history-card-header">
-								<div>
-									<div class="history-title-row">
-										<h3>Sessão: <code>{sess.sessionId}</code></h3>
-										<span class="status-pill status-{sess.status}">
-											{sess.status.toUpperCase()}
-										</span>
-									</div>
-									<p class="history-meta">
-										Participantes: <strong>{sess.leaderboard.length}</strong> •
-										Eventos concretizados: <strong>{sess.occurringEventIds.length}/{TOTAL_BINGO_CARDS}</strong> •
-										Limiar: <strong>{sess.thresholdDistanceMeters}m</strong>
-									</p>
-								</div>
 
-								<button
-									type="button"
-									class="btn btn-sm btn-outline"
-									onclick={() =>
-										(expandedHistorySessionId = isExpanded ? null : sess.sessionId)}
-								>
-									{isExpanded ? '▲ Ocultar Cartelas' : '▼ Ver Placar e Cartelas Detalhadas'}
-								</button>
-							</div>
-
-							{#if sess.winners.length > 0}
-								<div class="history-winners-strip">
-									🏆 Melhor Pontuação / Vencedor(es):
-									{#each sess.winners as w}
-										<span class="winner-chip">
-											{w.playerName} ({w.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE})
-										</span>
-									{/each}
-								</div>
-							{/if}
-
-							<div class="history-leaderboard-grid">
-								{#each sess.leaderboard as score, idx (score.playerId)}
-									{@const pResult = sess.results.find((r) => r.playerId === score.playerId)}
-									<div class="history-player-card">
-										<div class="history-player-top">
-											<span>
-												<strong>#{idx + 1} {score.playerName}</strong>
-												<small>
-													({score.participantType === PARTICIPANT_TYPE.TEAM ? 'Equipe' : 'Avulso'})
-												</small>
-											</span>
-											<span class="score-badge">
-												{score.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE} pts
-											</span>
-										</div>
-
-										{#if isExpanded && pResult}
-											<div class="history-player-board-details">
-												<small>
-													Cards acertados:
-													{score.matchedCardIds?.length > 0
-														? score.matchedCardIds.map((id) => `#${id}`).join(', ')
-														: 'Nenhum'}
-												</small>
-												{#if Array.isArray(pResult.markedCardIds)}
-													<small>
-														Marcados pelo participante:
-														{pResult.markedCardIds.length > 0
-															? pResult.markedCardIds.map((id) => `#${id}`).join(', ')
-															: 'Nenhum'}
-													</small>
-												{/if}
-											</div>
-										{/if}
-									</div>
-								{/each}
-							</div>
-						</article>
+				{#if sess.winners.length > 0}
+				<div class="history-winners-strip">
+					🏆 Melhor Pontuação / Vencedor(es):
+					{#each sess.winners as w}
+					<span class="winner-chip">
+						{w.playerName} ({w.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE})
+					</span>
 					{/each}
 				</div>
-			{/if}
-		</section>
+				{/if}
+
+				<div class="history-leaderboard-grid">
+					{#each sess.leaderboard as score, idx (score.playerId)}
+					{@const pResult = sess.results.find((r) => r.playerId === score.playerId)}
+					<div class="history-player-card">
+						<div class="history-player-top">
+							<span>
+								<strong>#{idx + 1} {score.playerName}</strong>
+								<small>
+									({score.participantType === PARTICIPANT_TYPE.TEAM ? 'Equipe' : 'Avulso'})
+								</small>
+							</span>
+							<span class="score-badge">
+								{score.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE} pts
+							</span>
+						</div>
+
+						{#if isExpanded && pResult}
+						<div class="history-player-board-details">
+							<small>
+								Cards acertados:
+								{score.matchedCardIds?.length > 0
+								? score.matchedCardIds.map((id) => `#${id}`).join(', ')
+								: 'Nenhum'}
+							</small>
+							{#if Array.isArray(pResult.markedCardIds)}
+							<small>
+								Marcados pelo participante:
+								{pResult.markedCardIds.length > 0
+								? pResult.markedCardIds.map((id) => `#${id}`).join(', ')
+								: 'Nenhum'}
+							</small>
+							{/if}
+						</div>
+						{/if}
+					</div>
+					{/each}
+				</div>
+			</article>
+			{/each}
+		</div>
+		{/if}
+	</section>
 	{/if}
 
 	<!-- ========================================================================= -->
-	<!-- DIÁLOGO MODAL DE FORNECIMENTO DE EQUIPE/USUÁRIO E PASSPHRASE (E & F)      -->
+	<!-- DIÁLOGO MODAL DE FORNECIMENTO DE EQUIPE/USUÁRIO E SENHA (E & F)      -->
 	<!-- ========================================================================= -->
 	{#if showIdentityDialog}
-		<div class="modal-backdrop" role="presentation">
-			<div
-				class="identity-dialog"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="dialog-identity-title"
-			>
-				<div class="dialog-header">
-					<div>
-						<h2 id="dialog-identity-title">
-							{dialogMode === 'reaccess'
-								? '🔑 Reacessar Cartela de Equipe / Usuário'
-								: '🔐 Identificação Participativa no Mousetrap Bingo'}
-						</h2>
-						<p class="dialog-subtitle">
-							Nome de participação e passphrase criptografados no backend (<code>AES-256-GCM</code> +
-							<code>scrypt</code>).
-						</p>
-					</div>
-					<button
-						type="button"
-						class="dialog-close"
-						aria-label="Fechar diálogo"
-						onclick={() => (showIdentityDialog = false)}
-					>
-						✕
-					</button>
+	<div class="modal-backdrop" role="presentation">
+		<div class="identity-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-identity-title">
+			<div class="dialog-header">
+				<div>
+					<h2 id="dialog-identity-title">
+						{dialogMode === 'reaccess'
+						? '🔑 Reacessar Cartela de Equipe / Usuário'
+						: '🔐 Identificação Participativa no Mousetrap Bingo'}
+					</h2>
+					<p class="dialog-subtitle">
+						Nome de participação e senha criptografados no backend (<code>AES-256-GCM</code> +
+						<code>scrypt</code>).
+					</p>
 				</div>
-
-				<div class="dialog-mode-tabs">
-					<button
-						type="button"
-						class="mode-tab {dialogMode === 'register' ? 'active' : ''}"
-						onclick={() => {
-							dialogMode = 'register';
-							dialogServerError = '';
-							teamRegistrationError = '';
-						}}
+				<button type="button" class="dialog-close" aria-label="Fechar diálogo" onclick={()=> (showIdentityDialog
+					= false)}
 					>
-						➕ Cadastrar / Atualizar Participação
-					</button>
-					<button
-						type="button"
-						class="mode-tab {dialogMode === 'reaccess' ? 'active' : ''}"
-						onclick={() => {
-							dialogMode = 'reaccess';
-							dialogServerError = '';
-							teamRegistrationError = '';
-						}}
-					>
-						🔄 Reacessar Cartela Existente
-					</button>
-				</div>
-
-				<!-- AVISO REGULAMENTAR OBRIGATÓRIO (REQUISITO F) -->
-				<div class="disclaimer-box" role="note">
-					<strong>⚠️ Aviso sobre Créditos de Participação e Inalterabilidade</strong>
-					<p style="white-space: pre-line">{PARTICIPATION_CREDIT_DISCLAIMER.generic}{PARTICIPATION_CREDIT_DISCLAIMER.individual}</p>
-				</div>
-
-				<form class="dialog-form" onsubmit={handleSubmitIdentityDialog}>
-					<!-- BOTÃO TOGGLE QUE ALTERNA DA ESQUERDA PARA A DIREITA E VICE-VERSA (REQUISITO F) -->
-					<div class="toggle-section">
-						<span class="toggle-section-label">Modo de Participação no Bingo:</span>
-						<div class="toggle-control-row">
-							<span class="toggle-side-label {!isAvulsoToggleRight ? 'active-side' : ''}">
-								🏁 Equipe do Torneio
-							</span>
-
-							<button
-								type="button"
-								role="switch"
-								aria-checked={isAvulsoToggleRight}
-								aria-label="Alternar entre Equipe Inscrita no Torneio (esquerda) e Participação Avulsa (direita)"
-								class="lr-toggle-btn {isAvulsoToggleRight ? 'toggle-right' : 'toggle-left'}"
-								onclick={handleToggleParticipationType}
-							>
-								<span class="lr-toggle-thumb"></span>
-							</button>
-
-							<span class="toggle-side-label {isAvulsoToggleRight ? 'active-side' : ''}">
-								👤 Participação Avulsa
-							</span>
-						</div>
-					</div>
-
-					{#if !isAvulsoToggleRight}
-						<!-- MODO ESQUERDA: REPRESENTA UMA EQUIPE INSCRITA NO TORNEIO MOUSETRAP -->
-						<div class="field-group">
-							<label for="team-select">
-								Selecione a equipe inscrita no torneio Mousetrap para incorporar seu nome:
-							</label>
-							<select
-								id="team-select"
-								bind:value={selectedTeamId}
-								onchange={() => {
-									teamRegistrationError = '';
-									dialogServerError = '';
-								}}
-								disabled={Boolean(
-									connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
-								)}
-							>
-								{#each REGISTERED_TOURNAMENT_TEAMS as team (team.id)}
-									<option value={team.id}>
-										{team.name} ({team.shortCode})
-									</option>
-								{/each}
-							</select>
-							{#if teamRegistrationError && dialogMode === 'register'}
-								<small class="field-hint team-registration-error" role="alert">
-									{teamRegistrationError}
-								</small>
-							{:else}
-								<small class="field-hint">
-									Nome incorporado na cartela:
-									<strong>
-										{REGISTERED_TOURNAMENT_TEAMS.find((t) => t.id === selectedTeamId)?.name}
-									</strong>
-								</small>
-							{/if}
-						</div>
-					{:else}
-						<!-- MODO DIREITA: PARTICIPAÇÃO AVULSA COM VALIDAÇÃO DE 75% DE SEMELHANÇA VOCABULAR E RENOMEAÇÃO (CHECKPOINT 4.3) -->
-						<div class="individual-name-fields-row">
-							<div class="field-group individual-name-col">
-								<label for="custom-participant-name">
-									Nome de Participação Avulsa (não pode conter 75% ou mais das palavras de outro participante):
-								</label>
-								<input
-									id="custom-participant-name"
-									type="text"
-									bind:value={customParticipantName}
-									oninput={() => {
-										dialogServerError = '';
-										newIndividualNameError = '';
-										if (!existingRegisteredIndividualMatch) {
-											showNewIndividualNameField = false;
-											newCustomParticipantName = '';
-										}
-									}}
-									disabled={Boolean(
-										connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
-									)}
-									placeholder="Ex.: Piloto Fantasma da Colina"
-									required
-								/>
-
-								<!-- LABEL NA PARTE INFERIOR DO CAMPO DE PREENCHIMENTO DE NOME (REQUISITO F) -->
-								{#if originalityLabelError}
-									<label
-										for="custom-participant-name"
-										class="originality-error-label"
-										role="alert"
-									>
-										{originalityLabelError}
-									</label>
-								{:else if customParticipantName.trim().length > 0 && dialogMode === 'register'}
-									{#if existingRegisteredIndividualMatch && showNewIndividualNameField}
-										<label for="custom-participant-name" class="originality-ok-label">
-											ℹ️ Participante avulso já cadastrado identificado. Informe seu novo nome no campo ao lado.
-										</label>
-									{:else}
-										<label for="custom-participant-name" class="originality-ok-label">
-											✓ Nome de participação disponível e dentro dos critérios de originalidade (semelhança máxima:
-											{Math.round((clientOriginalityCheck.similarityRatio ?? 0) * 100)}%).
-										</label>
-									{/if}
-								{/if}
-							</div>
-
-							{#if showNewIndividualNameField && dialogMode === 'register'}
-								<div class="field-group individual-name-col">
-									<label for="new-custom-participant-name">
-										Novo Nome de Participação Avulsa (deve ser diferente do seu atual):
-									</label>
-									<input
-										id="new-custom-participant-name"
-										type="text"
-										bind:value={newCustomParticipantName}
-										oninput={() => {
-											newIndividualNameError = '';
-											dialogServerError = '';
-										}}
-										disabled={Boolean(
-											connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
-										)}
-										placeholder="Digite seu novo nome avulso"
-										required
-									/>
-
-									{#if newIndividualLabelError}
-										<label
-											for="new-custom-participant-name"
-											class="originality-error-label"
-											role="alert"
-										>
-											{newIndividualLabelError}
-										</label>
-									{:else if newCustomParticipantName.trim().length > 0}
-										<label for="new-custom-participant-name" class="originality-ok-label">
-											✓ Novo nome válido (chkIndivEntryDiff: ['{currentIndivEntryDiff.join("', '")}'] • semelhança máxima:
-											{Math.round((newIndividualOriginalityCheck.similarityRatio ?? 0) * 100)}%).
-										</label>
-									{/if}
-								</div>
-							{/if}
-						</div>
-					{/if}
-
-					<!-- CAMPO DE PASSPHRASE CRIPTOGRAFADA NO BACKEND (REQUISITO E) -->
-					<div class="field-group">
-						<label for="participant-passphrase">
-							Passphrase Secreta (mínimo 4 caracteres — criptografada no backend):
-						</label>
-						<input
-							id="participant-passphrase"
-							type="password"
-							bind:value={passphraseInput}
-							placeholder="Digite sua passphrase para proteger e reacessar sua cartela"
-							required
-							minlength="4"
-						/>
-						<small class="field-hint">
-							Guarde sua passphrase: ela permite reacessar, marcar e consultar sua cartela a qualquer
-							momento posterior à criação da sessão.
-						</small>
-					</div>
-
-					{#if dialogServerError && dialogServerError !== ORIGINALITY_ERROR_MESSAGE}
-						<div class="dialog-error-box" role="alert">
-							{dialogServerError}
-						</div>
-					{/if}
-
-					<div class="dialog-actions">
-						<button
-							type="button"
-							class="btn btn-outline"
-							onclick={() => (showIdentityDialog = false)}
-						>
-							Cancelar
-						</button>
-						<button
-							type="submit"
-							class="btn btn-primary"
-							onmouseover={handleConfirmButtonMouseOver}
-							onfocus={handleConfirmButtonMouseOver}
-							disabled={dialogSubmitting ||
-								(dialogMode === 'register' &&
-									isAvulsoToggleRight &&
-									!showNewIndividualNameField &&
-									!clientOriginalityCheck.valid)}
-						>
-							{#if dialogSubmitting}
-								Processando Criptografia no Backend...
-							{:else if dialogMode === 'reaccess'}
-								🔑 Autenticar e Reacessar Cartela
-							{:else}
-								🔐 Confirmar e Criptografar Participação
-							{/if}
-						</button>
-					</div>
-				</form>
+					✕
+				</button>
 			</div>
+
+			<div class="dialog-mode-tabs">
+				<button type="button" class="mode-tab {dialogMode === 'register' ? 'active' : ''}" onclick={()=> {
+					dialogMode = 'register';
+					dialogServerError = '';
+					teamRegistrationError = '';
+					}}
+					>
+					➕ Cadastrar / Atualizar Participação
+				</button>
+				<button type="button" class="mode-tab {dialogMode === 'reaccess' ? 'active' : ''}" onclick={()=> {
+					dialogMode = 'reaccess';
+					dialogServerError = '';
+					teamRegistrationError = '';
+					}}
+					>
+					🔄 Reacessar Cartela Existente
+				</button>
+			</div>
+
+			<!-- AVISO REGULAMENTAR OBRIGATÓRIO (REQUISITO F) -->
+			<div class="disclaimer-box" role="note">
+				<strong>⚠️ Aviso sobre Créditos de Participação e Inalterabilidade</strong>
+				<p style="white-space: pre-line">
+					{PARTICIPATION_CREDIT_DISCLAIMER.generic}{PARTICIPATION_CREDIT_DISCLAIMER.individual}</p>
+			</div>
+
+			<form class="dialog-form" onsubmit={handleSubmitIdentityDialog}>
+				<!-- BOTÃO TOGGLE QUE ALTERNA DA ESQUERDA PARA A DIREITA E VICE-VERSA (REQUISITO F) -->
+				<div class="toggle-section">
+					<span class="toggle-section-label">Modo de Participação no Bingo:</span>
+					<div class="toggle-control-row">
+						<span class="toggle-side-label {!isAvulsoToggleRight ? 'active-side' : ''}">
+							🏁 Equipe do Torneio
+						</span>
+
+						<button type="button" role="switch" aria-checked={isAvulsoToggleRight}
+							aria-label="Alternar entre Equipe Inscrita no Torneio (esquerda) e Participação Avulsa (direita)"
+							class="lr-toggle-btn {isAvulsoToggleRight ? 'toggle-right' : 'toggle-left'}"
+							onclick={handleToggleParticipationType}>
+							<span class="lr-toggle-thumb"></span>
+						</button>
+
+						<span class="toggle-side-label {isAvulsoToggleRight ? 'active-side' : ''}">
+							👤 Participação Avulsa
+						</span>
+					</div>
+				</div>
+
+				{#if !isAvulsoToggleRight}
+				<!-- MODO ESQUERDA: REPRESENTA UMA EQUIPE INSCRITA NO TORNEIO MOUSETRAP -->
+				<div class="field-group">
+					<label for="team-select">
+						Selecione a equipe inscrita no torneio Mousetrap para incorporar seu nome:
+					</label>
+					<select id="team-select" bind:value={selectedTeamId} onchange={()=> {
+						teamRegistrationError = '';
+						dialogServerError = '';
+						}}
+						disabled={Boolean(
+						connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
+						)}
+						>
+						{#each REGISTERED_TOURNAMENT_TEAMS as team (team.id)}
+						<option value={team.id}>
+							{team.name} ({team.shortCode})
+						</option>
+						{/each}
+					</select>
+					{#if teamRegistrationError && dialogMode === 'register'}
+					<small class="field-hint team-registration-error" role="alert">
+						{teamRegistrationError}
+					</small>
+					{:else}
+					<small class="field-hint">
+						Nome incorporado na cartela:
+						<strong>
+							{REGISTERED_TOURNAMENT_TEAMS.find((t) => t.id === selectedTeamId)?.name}
+						</strong>
+					</small>
+					{/if}
+				</div>
+				{:else}
+				<!-- MODO DIREITA: PARTICIPAÇÃO AVULSA COM VALIDAÇÃO DE 75% DE SEMELHANÇA VOCABULAR E RENOMEAÇÃO (CHECKPOINT 4.3) -->
+				<div class="individual-name-fields-row">
+					<div class="field-group individual-name-col">
+						<label for="custom-participant-name">
+							Nome de Participação Avulsa (não pode conter 75% ou mais das palavras de outro
+							participante):
+						</label>
+						<input id="custom-participant-name" type="text" bind:value={customParticipantName} oninput={()=>
+						{
+						dialogServerError = '';
+						newIndividualNameError = '';
+						if (!existingRegisteredIndividualMatch) {
+						showNewIndividualNameField = false;
+						newCustomParticipantName = '';
+						}
+						}}
+						disabled={Boolean(
+						connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
+						)}
+						placeholder="Ex.: Piloto Fantasma da Colina"
+						required
+						/>
+
+						<!-- LABEL NA PARTE INFERIOR DO CAMPO DE PREENCHIMENTO DE NOME (REQUISITO F) -->
+						{#if originalityLabelError}
+						<label for="custom-participant-name" class="originality-error-label" role="alert">
+							{originalityLabelError}
+						</label>
+						{:else if customParticipantName.trim().length > 0 && dialogMode === 'register'}
+						{#if existingRegisteredIndividualMatch && showNewIndividualNameField}
+						<label for="custom-participant-name" class="originality-ok-label">
+							ℹ️ Participante avulso já cadastrado identificado. Informe seu novo nome no campo ao lado.
+						</label>
+						{:else}
+						<label for="custom-participant-name" class="originality-ok-label">
+							✓ Nome de participação disponível e dentro dos critérios de originalidade (semelhança
+							máxima:
+							{Math.round((clientOriginalityCheck.similarityRatio ?? 0) * 100)}%).
+						</label>
+						{/if}
+						{/if}
+					</div>
+
+					{#if showNewIndividualNameField && dialogMode === 'register'}
+					<div class="field-group individual-name-col">
+						<label for="new-custom-participant-name">
+							Novo Nome de Participação Avulsa (deve ser diferente do seu atual):
+						</label>
+						<input id="new-custom-participant-name" type="text" bind:value={newCustomParticipantName}
+							oninput={()=> {
+						newIndividualNameError = '';
+						dialogServerError = '';
+						}}
+						disabled={Boolean(
+						connectedParticipant && nameIsLockedBySession && dialogMode === 'register'
+						)}
+						placeholder="Digite seu novo nome avulso"
+						required
+						/>
+
+						{#if newIndividualLabelError}
+						<label for="new-custom-participant-name" class="originality-error-label" role="alert">
+							{newIndividualLabelError}
+						</label>
+						{:else if newCustomParticipantName.trim().length > 0}
+						<label for="new-custom-participant-name" class="originality-ok-label">
+							✓ Novo nome válido (chkIndivEntryDiff: ['{currentIndivEntryDiff.join("', '")}'] • semelhança
+							máxima:
+							{Math.round((newIndividualOriginalityCheck.similarityRatio ?? 0) * 100)}%).
+						</label>
+						{/if}
+					</div>
+					{/if}
+				</div>
+				{/if}
+
+				<!-- CAMPO DE SENHA CRIPTOGRAFADA NO BACKEND (REQUISITO E) -->
+				<div class="field-group">
+					<label for="participant-passwd">
+						Senha secreta (mínimo 4 caracteres — criptografada no backend):
+					</label>
+					<input id="participant-passwd" type="password" bind:value={passwdInput}
+						placeholder="Digite sua senha para proteger e reacessar sua cartela" required minlength="4" />
+					<small class="field-hint">
+						Guarde sua senha: ela permite reacessar, marcar e consultar sua cartela a qualquer
+						momento posterior à criação da sessão.
+					</small>
+				</div>
+
+				{#if dialogServerError && dialogServerError !== ORIGINALITY_ERROR_MESSAGE}
+				<div class="dialog-error-box" role="alert">
+					{dialogServerError}
+				</div>
+				{/if}
+
+				<div class="dialog-actions">
+					<button type="button" class="btn btn-outline" onclick={()=> (showIdentityDialog = false)}
+						>
+						Cancelar
+					</button>
+					<button type="submit" class="btn btn-primary" onmouseover={handleConfirmButtonMouseOver}
+						onfocus={handleConfirmButtonMouseOver} disabled={dialogSubmitting || (dialogMode==='register' &&
+						isAvulsoToggleRight && !showNewIndividualNameField && !clientOriginalityCheck.valid)}>
+						{#if dialogSubmitting}
+						Processando Criptografia no Backend...
+						{:else if dialogMode === 'reaccess'}
+						🔑 Autenticar e Reacessar Cartela
+						{:else}
+						🔐 Confirmar e Criptografar Participação
+						{/if}
+					</button>
+				</div>
+			</form>
 		</div>
+	</div>
 	{/if}
 </div>
 
@@ -2851,7 +2734,7 @@
 		flex: 1 1 auto;
 	}
 
-	.brand > div:not(.brand-badge) {
+	.brand>div:not(.brand-badge) {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -2859,7 +2742,7 @@
 		gap: 0.2rem 0.75rem;
 	}
 
-	.brand > div:not(.brand-badge) > a {
+	.brand>div:not(.brand-badge)>a {
 		margin-left: auto;
 	}
 
@@ -3548,14 +3431,17 @@
 		color: #4ade80;
 		font-weight: 600;
 	}
+
 	.badge-marked {
 		color: #38bdf8;
 		font-weight: 600;
 	}
+
 	.badge-occurred {
 		color: #fbbf24;
 		font-weight: 600;
 	}
+
 	.badge-no {
 		color: #64748b;
 	}
@@ -4015,7 +3901,7 @@
 		font-size: 0.86rem;
 	}
 
-	.alert > span {
+	.alert>span {
 		text-align: center;
 	}
 

@@ -70,14 +70,14 @@ export function decryptBackendValue(envelope) {
 }
 
 /**
- * Gera um hash seguro da passphrase via `scrypt` com salt aleatório de 16 bytes.
+ * Gera um hash seguro da senha via `scrypt` com salt aleatório de 16 bytes.
  *
- * @param {string} passphrase
+ * @param {string} passwd
  * @param {string} [saltHex]
  * @returns {{ hashHex: string, saltHex: string }}
  */
-export function hashPassphrase(passphrase, saltHex = randomBytes(16).toString('hex')) {
-	const clean = String(passphrase ?? '').trim();
+export function hassPasswd(passwd, saltHex = randomBytes(16).toString('hex')) {
+	const clean = String(passwd ?? '').trim();
 	const derived = scryptSync(clean, Buffer.from(saltHex, 'hex'), SCRYPT_KEYLEN);
 	return {
 		hashHex: derived.toString('hex'),
@@ -86,17 +86,17 @@ export function hashPassphrase(passphrase, saltHex = randomBytes(16).toString('h
 }
 
 /**
- * Verifica uma passphrase em tempo constante (`timingSafeEqual`) contra o hash armazenado.
+ * Verifica uma senha em tempo constante (`timingSafeEqual`) contra o hash armazenado.
  *
- * @param {string} candidatePassphrase
+ * @param {string} candidatePasswd
  * @param {string} storedHashHex
  * @param {string} saltHex
  * @returns {boolean}
  */
-export function verifyPassphrase(candidatePassphrase, storedHashHex, saltHex) {
-	if (!candidatePassphrase || !storedHashHex || !saltHex) return false;
+export function verifyPasswd(candidatePasswd, storedHashHex, saltHex) {
+	if (!candidatePasswd || !storedHashHex || !saltHex) return false;
 	try {
-		const { hashHex } = hashPassphrase(candidatePassphrase, saltHex);
+		const { hashHex } = hassPasswd(candidatePasswd, saltHex);
 		const a = Buffer.from(hashHex, 'hex');
 		const b = Buffer.from(storedHashHex, 'hex');
 		if (a.length !== b.length) return false;
@@ -143,24 +143,24 @@ export function deriveParticipantId({
 }
 
 /**
- * Cria o pacote de credenciais criptografadas de participante (nome e passphrase criptografados
+ * Cria o pacote de credenciais criptografadas de participante (nome e senha criptografados
  * com AES-256-GCM + hash scrypt + HMAC) para armazenamento seguro no documento do jogador.
  *
  * @param {object} params
  * @param {string} params.participantName
- * @param {string} params.passphrase
+ * @param {string} params.passwd
  * @param {'team' | 'individual'} [params.participantType='individual']
  * @param {string | null} [params.teamId=null]
  */
 export function createEncryptedParticipantCredentials({
 	participantName,
-	passphrase,
+	passwd,
 	participantType = 'individual',
 	teamId = null
 }) {
 	const cleanName = String(participantName ?? '').trim();
-	const cleanPass = String(passphrase ?? '').trim();
-	const { hashHex, saltHex } = hashPassphrase(cleanPass);
+	const cleanPasswd = String(passwd ?? '').trim();
+	const { hashHex, saltHex } = hassPasswd(cleanPasswd);
 
 	return {
 		version: 1,
@@ -168,23 +168,23 @@ export function createEncryptedParticipantCredentials({
 		teamId: teamId ?? null,
 		nameHmac: computeParticipantNameHmac(cleanName),
 		encryptedName: encryptBackendValue(cleanName),
-		encryptedPassphrase: encryptBackendValue(cleanPass),
-		passphraseHash: hashHex,
-		passphraseSalt: saltHex,
+		encryptedPasswd: encryptBackendValue(cleanPasswd),
+		passwdHash: hashHex,
+		passwdSalt: saltHex,
 		createdAtIso: new Date().toISOString()
 	};
 }
 
 /**
- * Valida a passphrase informada pelo usuário contra o pacote `credentials` armazenado.
+ * Valida a senha informada pelo usuário contra o pacote `credentials` armazenado.
  *
- * @param {string} passphrase
+ * @param {string} passwd
  * @param {object | null | undefined} credentials
  * @returns {boolean}
  */
-export function verifyEncryptedParticipantCredentials(passphrase, credentials) {
+export function verifyEncryptedParticipantCredentials(passwd, credentials) {
 	if (!credentials || typeof credentials !== 'object') return false;
-	return verifyPassphrase(passphrase, credentials.passphraseHash, credentials.passphraseSalt);
+	return verifyPasswd(passwd, credentials.passwdHash, credentials.passwdSalt);
 }
 
 /**

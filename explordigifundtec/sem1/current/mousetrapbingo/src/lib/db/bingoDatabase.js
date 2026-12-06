@@ -970,7 +970,7 @@ export class BingoDatabase {
 	 * @param {'team' | 'individual'} [params.participantType='individual']
 	 * @param {string | null} [params.teamId=null]
 	 * @param {number[]} [params.markedCardIds=[]] IDs de cartas marcadas manualmente pelo participante
-	 * @param {object | null} [params.credentials=null] Pacote criptografado de nome e passphrase gerado no backend
+	 * @param {object | null} [params.credentials=null] Pacote criptografado de nome e senha gerado no backend
 	 * @param {boolean} [params.enforceOriginality=false] Se verdadeiro, valida a regra dos 75% de palavras para avulsos
 	 */
 	async initPlayer({
@@ -1887,9 +1887,9 @@ export class BingoDatabase {
 			const existingScoreData = oldScoreSnap.exists()
 				? oldScoreSnap.data()
 				: {
-						eventsMatchedSoFar: 0,
-						matchedCardIds: []
-					};
+					eventsMatchedSoFar: 0,
+					matchedCardIds: []
+				};
 			batch.delete(this.scoreDocRef(playerId));
 			batch.set(this.scoreDocRef(targetPlayerId), {
 				...existingScoreData,

@@ -93,8 +93,8 @@ export async function GET({ url }) {
 /**
  * POST /api/bingo/participant
  * Processa no backend:
- * - `register`: cadastramento participativo com criptografia de nome e passphrase + validação de originalidade (75%)
- * - `reaccess`: autenticação por nome/equipe + passphrase para reacesso à cartela em qualquer momento
+ * - `register`: cadastramento participativo com criptografia de nome e senha + validação de originalidade (75%)
+ * - `reaccess`: autenticação por nome/equipe + senha para reacesso à cartela em qualquer momento
  * - `update_board`: montagem/atualização das 10 cartas escolhidas (antes de "live")
  * - `mark_cards` / `toggle_mark`: marcação manual de cartas na cartela pelo participante
  * - `update_name`: atualização de nome antes de "live" com validação server-side de originalidade
@@ -264,12 +264,12 @@ export async function POST({ request }) {
 
 		const oldIndivName =
 			participantType === PARTICIPANT_TYPE.INDIVIDUAL &&
-			typeof body?.oldParticipantName === 'string'
+				typeof body?.oldParticipantName === 'string'
 				? body.oldParticipantName.trim()
 				: '';
 		const newIndivName =
 			participantType === PARTICIPANT_TYPE.INDIVIDUAL &&
-			typeof body?.newParticipantName === 'string'
+				typeof body?.newParticipantName === 'string'
 				? body.newParticipantName.trim()
 				: '';
 		const isRenamingExistingIndividual = Boolean(
@@ -315,7 +315,7 @@ export async function POST({ request }) {
 			participantName: targetParticipantName,
 			selectedTeamId: body?.selectedTeamId ?? '',
 			selectedTeam: body?.selectedTeam ?? null,
-			passphrase: body?.passphrase ?? '',
+			passwd: body?.passwd ?? '',
 			sessionStatus: effectiveStatus,
 			existingParticipants: mergedParticipants,
 			excludePlayerId:
@@ -352,15 +352,15 @@ export async function POST({ request }) {
 
 		if (existingPlayer?.credentials) {
 			const passOk = verifyEncryptedParticipantCredentials(
-				body?.passphrase ?? '',
+				body?.passwd ?? '',
 				existingPlayer.credentials
 			);
 			if (!passOk) {
 				return json(
 					{
 						ok: false,
-						field: 'passphrase',
-						error: 'Este participante já está cadastrado nesta sessão e a passphrase informada não confere.'
+						field: 'passwd',
+						error: 'Este participante já está cadastrado nesta sessão e a senha informada não confere.'
 					},
 					{ status: 403 }
 				);
@@ -384,15 +384,15 @@ export async function POST({ request }) {
 
 		const credentials = createEncryptedParticipantCredentials({
 			participantName: resolvedName,
-			passphrase: body.passphrase,
+			passwd: body.passwd,
 			participantType,
 			teamId: resolvedTeamId
 		});
 
 		const existingPlayerCards =
 			Array.isArray(existingPlayer?.selectedCardIds) &&
-			existingPlayer.selectedCardIds.length === PLAYER_BOARD_SIZE &&
-			validateCardSelection(existingPlayer.selectedCardIds, snapshot.cards).valid
+				existingPlayer.selectedCardIds.length === PLAYER_BOARD_SIZE &&
+				validateCardSelection(existingPlayer.selectedCardIds, snapshot.cards).valid
 				? existingPlayer.selectedCardIds
 				: Array.isArray(existingPlayer?.cardStates)
 					? extractBoardSelectionFromStates(existingPlayer.cardStates).selectedCardIds
@@ -414,7 +414,7 @@ export async function POST({ request }) {
 			let initialized;
 			const oldIdInServerDb =
 				existingIndividualToRename?.playerId &&
-				snapshot.results.some((r) => r.playerId === existingIndividualToRename.playerId)
+					snapshot.results.some((r) => r.playerId === existingIndividualToRename.playerId)
 					? existingIndividualToRename.playerId
 					: null;
 
@@ -519,16 +519,16 @@ export async function POST({ request }) {
 			);
 		}
 
-		const validPass = verifyEncryptedParticipantCredentials(
-			body?.passphrase ?? '',
+		const validPasswd = verifyEncryptedParticipantCredentials(
+			body?.passwd ?? '',
 			credentialsToVerify
 		);
-		if (!validPass) {
+		if (!validPasswd) {
 			return json(
 				{
 					ok: false,
-					field: 'passphrase',
-					error: 'Passphrase incorreta para o participante informado.'
+					field: 'passwd',
+					error: 'Senha incorreta para o participante informado.'
 				},
 				{ status: 403 }
 			);
@@ -565,10 +565,10 @@ export async function POST({ request }) {
 	const tokenCheck = verifyParticipantAuthToken(body?.authToken ?? '');
 	const existingPlayer = mergedParticipants.find((p) => p?.playerId === playerId);
 	const passCheck =
-		body?.passphrase &&
+		body?.passwd &&
 		(body?.storedCredentials || existingPlayer?.credentials) &&
 		verifyEncryptedParticipantCredentials(
-			body.passphrase,
+			body.passwd,
 			body.storedCredentials ?? existingPlayer?.credentials
 		);
 
@@ -576,7 +576,7 @@ export async function POST({ request }) {
 		return json(
 			{
 				ok: false,
-				error: 'Autenticação criptográfica inválida. Forneça sua passphrase para acessar a cartela.'
+				error: 'Autenticação criptográfica inválida. Forneça sua senha para acessar a cartela.'
 			},
 			{ status: 401 }
 		);

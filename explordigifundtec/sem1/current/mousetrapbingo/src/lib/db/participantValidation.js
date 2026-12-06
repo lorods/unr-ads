@@ -229,16 +229,16 @@ export function buildIndividualComparableEntry(
 			.replace(/^_+|_+$/g, '');
 		const resolvedId = String(
 			input.id ??
-				input.playerId ??
-				(matchedTeam ? matchedTeam.id : normalizedSlug ? `part_${normalizedSlug}` : '')
+			input.playerId ??
+			(matchedTeam ? matchedTeam.id : normalizedSlug ? `part_${normalizedSlug}` : '')
 		).trim();
 		const resolvedCategory = String(
 			input.category ??
-				(input.participantType === PARTICIPANT_TYPE.TEAM || matchedTeam
-					? (matchedTeam?.category ?? 'Oficial')
-					: rawName
-						? 'Avulso'
-						: '')
+			(input.participantType === PARTICIPANT_TYPE.TEAM || matchedTeam
+				? (matchedTeam?.category ?? 'Oficial')
+				: rawName
+					? 'Avulso'
+					: '')
 		).trim();
 
 		return {
@@ -342,17 +342,17 @@ export function validateTournamentTeamAvailability(
 				: teamCandidate;
 		candidateId = String(
 			teamCandidate.selectedTeamId ??
-				teamCandidate.teamId ??
-				candidateObj.id ??
-				''
+			teamCandidate.teamId ??
+			candidateObj.id ??
+			''
 		)
 			.trim()
 			.replace(/^team_/, '');
 		candidateName = String(
 			teamCandidate.participantName ??
-				teamCandidate.playerName ??
-				candidateObj.name ??
-				''
+			teamCandidate.playerName ??
+			candidateObj.name ??
+			''
 		).trim();
 	}
 
@@ -455,7 +455,7 @@ export function validateTournamentTeamAvailability(
  * @param {string} [params.participantName]
  * @param {string} [params.selectedTeamId]
  * @param {{ id?: string, name?: string } | null} [params.selectedTeam]
- * @param {string} [params.passphrase]
+ * @param {string} [params.passwd]
  * @param {string | null} [params.sessionStatus]
  * @param {Array<any>} [params.existingParticipants]
  * @param {string | null} [params.excludePlayerId]
@@ -466,7 +466,7 @@ export function validateParticipantRegistration({
 	participantName = '',
 	selectedTeamId = '',
 	selectedTeam = null,
-	passphrase = '',
+	passwd = '',
 	sessionStatus = null,
 	existingParticipants = [],
 	excludePlayerId = null,
@@ -522,12 +522,12 @@ export function validateParticipantRegistration({
 			};
 		}
 
-		const cleanPassphrase = typeof passphrase === 'string' ? passphrase.trim() : '';
-		if (cleanPassphrase.length < 4) {
+		const cleanPasswd = typeof passwd === 'string' ? passwd.trim() : '';
+		if (cleanPasswd.length < 4) {
 			return {
 				valid: false,
-				field: 'passphrase',
-				error: 'A passphrase deve conter pelo menos 4 caracteres.',
+				field: 'passwd',
+				error: 'A senha deve conter pelo menos 4 caracteres.',
 				resolvedName: null,
 				resolvedTeam: null
 			};
@@ -561,12 +561,12 @@ export function validateParticipantRegistration({
 		};
 	}
 
-	const cleanPassphrase = typeof passphrase === 'string' ? passphrase.trim() : '';
-	if (cleanPassphrase.length < 4) {
+	const cleanPasswd = typeof passwd === 'string' ? passwd.trim() : '';
+	if (cleanPasswd.length < 4) {
 		return {
 			valid: false,
-			field: 'passphrase',
-			error: 'A passphrase deve conter pelo menos 4 caracteres.',
+			field: 'passwd',
+			error: 'A senha deve conter pelo menos 4 caracteres.',
 			resolvedName: null,
 			resolvedTeam: null
 		};
