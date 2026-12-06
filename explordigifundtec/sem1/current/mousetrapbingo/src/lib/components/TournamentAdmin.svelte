@@ -895,7 +895,7 @@
 			</div>
 			<div class="metric-box">
 				<span class="metric-label">Cartas no catálogo (carding)</span>
-				<strong class="metric-value">{snapshot.cards.length} / {TOTAL_BINGO_CARDS}</strong>
+				<strong class="metric-value">{snapshot.cards.length}/{TOTAL_BINGO_CARDS}</strong>
 			</div>
 			<div class="metric-box">
 				<span class="metric-label">Jogadores/Cartelas (results e scores)</span>
@@ -903,7 +903,7 @@
 			</div>
 			<div class="metric-box">
 				<span class="metric-label">Ocorrências registradas</span>
-				<strong class="metric-value">{occurringSet.size} / {TOTAL_BINGO_CARDS}</strong>
+				<strong class="metric-value">{occurringSet.size}/{TOTAL_BINGO_CARDS}</strong>
 			</div>
 			<div class="metric-box">
 				<span class="metric-label">Operações no log</span>
@@ -1117,7 +1117,7 @@
 								<span class="bingo-pill">🏆 BINGO FECHADO!</span>
 								{/if}
 								<span class="score-fraction">
-									{entry.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE}
+									{entry.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE}
 								</span>
 							</div>
 						</div>
@@ -1191,7 +1191,7 @@
 					<div class="board-selector-header">
 						<span>
 							Cartas selecionadas para a cartela:
-							<strong>{selectedCardIdsForPlayer.length} / {PLAYER_BOARD_SIZE}</strong>
+							<strong>{selectedCardIdsForPlayer.length}/{PLAYER_BOARD_SIZE}</strong>
 						</span>
 						<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated}
 							onclick={randomizePlayerCards}>

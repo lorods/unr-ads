@@ -1814,7 +1814,7 @@
 				<span class="step-num">c</span>
 				<div>
 					<strong>Início ("live")</strong>
-					<small>Nome fixado • Marcações</small>
+					<small>Nome congelado • Marcações</small>
 				</div>
 			</div>
 			<div class="step-item {lifecycleStage.stepIndex === 4 ? 'current' : ''}">
@@ -1927,10 +1927,10 @@
 							{#if isSessionUnavailable}
 							🔒 Cartela bloqueada — sessão inexistente (<code>{normalizedSessionInput}</code>)
 							{:else if !isViewingAuthenticatedBoard}
-							📦 Cartela temporária em cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							📦 Cartela temporária em cache ({activeSelectedCardIds.length}/{PLAYER_BOARD_SIZE}
 							escolhidos)
 							{:else if canEditBoardSelection}
-							🛠️ Montagem e marcação da sua cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							🛠️ Montagem e marcação da sua cartela ({activeSelectedCardIds.length}/{PLAYER_BOARD_SIZE}
 							escolhidos)
 							{:else}
 							🎯 Sua cartela em tempo real — {connectedParticipant?.playerName ?? 'Visitante'}
@@ -1996,11 +1996,11 @@
 				<div class="situational-metrics-grid">
 					<div class="sit-metric chosen">
 						<span class="sit-label">Cards selecionados</span>
-						<strong>{situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE}</strong>
+						<strong>{situationalBoard.chosenCards.length}/{PLAYER_BOARD_SIZE}</strong>
 					</div>
 					<div class="sit-metric unselected">
 						<span class="sit-label">Cards não selecionados</span>
-						<strong>{situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS -
+						<strong>{situationalBoard.unselectedCards.length}/{TOTAL_BINGO_CARDS -
 							PLAYER_BOARD_SIZE}</strong>
 					</div>
 					<div class="sit-metric marked-hit">
@@ -2199,7 +2199,7 @@
 							</div>
 						</div>
 						<div class="leader-score">
-							<strong>{entry.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE}</strong>
+							<strong>{entry.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE}</strong>
 							{#if isBingo}
 							<span class="bingo-tag">BINGO!</span>
 							{/if}
@@ -2434,7 +2434,7 @@
 								</small>
 							</span>
 							<span class="score-badge">
-								{score.eventsMatchedSoFar} / {PLAYER_BOARD_SIZE} pts
+								{score.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE} pts
 							</span>
 						</div>
 
