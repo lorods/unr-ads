@@ -158,11 +158,11 @@
 				stepIndex: 1,
 				badge: 'ESTÁGIO A / B — AGUARDANDO CRIAÇÃO / ATIVAÇÃO DO LOBBY',
 				title: !snapshot.initialized
-					? 'Aguardando criação da próxima sessão do bingo (até receber o estado "lobby")'
-					: 'Sessão criada! Aguardando ativação da sessão do bingo para o estado "lobby"',
+					? 'Aguardando criação da próxima sessão do bingo (até receber o estado de lobby)'
+					: 'Sessão criada! Aguardando ativação da sessão do bingo para o estado de lobby',
 				description: !snapshot.initialized
-					? 'A próxima sessão ainda não foi inicializada pelo administrador. Assim que a sessão for criada e receber o estado "lobby", você poderá montar e confirmar sua cartela de 10 cartas.'
-					: 'O documento da sessão já foi criado e aguarda ativação para o estado "lobby". Você já pode cadastrar/autenticar sua equipe ou participação avulsa.'
+					? 'A próxima sessão ainda não foi inicializada pelo administrador. Assim que a sessão for criada e entrar em lobby, você poderá montar e confirmar sua cartela de 10 cartas.'
+					: 'O documento da sessão já foi criado e aguarda ativação para o estado de lobby. Você já pode cadastrar/autenticar sua equipe ou participação avulsa.'
 			};
 		}
 		if (currentSessionStatus === SESSION_STATUS.LOBBY) {
@@ -172,7 +172,7 @@
 				badge: 'ESTÁGIO B & C — SESSÃO EM LOBBY (AGUARDANDO INÍCIO "LIVE")',
 				title: 'Lobby da sessão ativo! Monte sua cartela enquanto aguarda o início ("live")',
 				description:
-					'A sessão recebeu o estado "lobby". Forneça seu nome de equipe/usuário e senha para montar sua cartela de 10 eventos. O nome permanece editável até a sessão receber o estado "live".'
+					'Os participantes agora estão no lobby. Forneça seu nome de equipe/usuário e senha para montar sua cartela de 10 eventos. O nome permanece editável até a sessão receber o estado "live".'
 			};
 		}
 		if (currentSessionStatus === SESSION_STATUS.LIVE) {
@@ -182,7 +182,7 @@
 				badge: 'ESTÁGIO C & D — SESSÃO EM ANDAMENTO ("LIVE" • AGUARDANDO "FINISHED")',
 				title: 'Bingo em andamento ("live")! Marque sua cartela e acompanhe as ocorrências até a finalização',
 				description:
-					'A sessão recebeu o estado "live" (nomes de participação agora são inalteráveis). Marque seus cards conforme as ocorrências; marcar o último acerto pendente da cartela preenchida reivindica o Bingo e encerra a sessão (caso não seja encerrada manualmente pelo operador).'
+					'A sessão recebeu o estado "live" (nomes de participação agora estão congelados). Marque seus cards conforme as ocorrências; marcar o último acerto pendente da cartela preenchida reivindica o Bingo e encerra a sessão (caso não seja encerrada manualmente pelo operador).'
 			};
 		}
 		return {
@@ -790,7 +790,7 @@
 			dialogMode === 'register'
 		) {
 			showFeedback(
-				'O tipo e o nome de participação são inalteráveis após a sessão receber o estado "live".',
+				'O tipo e o nome de participação tornam-se imutáveis após a sessão receber o estado "live".',
 				'error'
 			);
 			return;
@@ -931,7 +931,7 @@
 		}
 
 		if (cleanPasswd.length < 4) {
-			dialogServerError = 'A senha deve possuir pelo menos 4 caracteres.';
+			dialogServerError = 'Sua senha deve possuir pelo menos 4 caracteres.';
 			return;
 		}
 
@@ -1177,10 +1177,10 @@
 			passwdInput = '';
 			showFeedback(
 				dialogMode === 'reaccess'
-					? `Cartela de '${payload.playerName}' reacessada com sucesso via autenticação criptografada!`
+					? `Cartela de '${payload.playerName}' reaberta com sucesso via autenticação criptografada!`
 					: transferredCachedBoard
 						? `Participante '${payload.playerName}' autenticado e cartela em cache transferida para a sessão '${snapshot.sessionId}'!`
-						: `Participante '${payload.playerName}' autenticado e criptografado no backend com sucesso!`,
+						: `Participante '${payload.playerName}' registrado e autenticado com sucesso e segurança!`,
 				'success'
 			);
 		} catch (err) {
@@ -1253,7 +1253,7 @@
 
 		if (isViewingAuthenticatedBoard && nameIsLockedBySession) {
 			showFeedback(
-				'A seleção das 10 cartas da cartela não pode ser alterada após a sessão entrar no estado "live". Clique nas cartas da sua cartela para marcá-las!',
+				'A seleção das 10 cartas da cartela não pode ser alterada após a a disputa do bingo ser iniciada. Clique nas cartas da sua cartela para marcá-las!',
 				'info'
 			);
 			return;
@@ -1653,7 +1653,7 @@
 		authMarkedCardIds = [];
 		persistConnectedParticipant(snapshot.sessionId, null);
 		hydrateGuestBoardFromCache(snapshot.cards);
-		showFeedback('Você desconectou sua sessão local. Use "Reacessar Cartela" com sua senha quando quiser voltar.', 'info');
+		showFeedback('Você desconectou sua sessão local. Use "Reabrir cartela" com sua senha quando quiser voltar.', 'info');
 	}
 </script>
 
@@ -1661,14 +1661,14 @@
 	<!-- TOPBAR MULTI-SPA -->
 	<header class="topbar">
 		<div class="brand">
-			<div class="brand-badge">🏎️ BINGO SPA</div>
+			<div class="brand-badge">🏎️ BINGO HOME</div>
 			<div>
 				<h1>Mousetrap Racing Bingo — Central do Participante</h1>
 				<a href="/admin" class="btn btn-sm btn-outline" style="text-decoration: none;">
 					⚙️ Painel Admin
 				</a>
 				<p class="subtitle">
-					Experiência multi-SPA completa para equipes inscritas e participantes avulsos em tempo real
+					Experiência combinada para equipes inscritas e participantes avulsos em tempo real
 				</p>
 			</div>
 		</div>
@@ -1676,7 +1676,7 @@
 		<div class="topbar-controls">
 			<div class="session-switcher-group">
 				<label class="session-switcher {sessionValidationStatus === 'missing' ? 'session-missing' : ''}">
-					<span>Sessão Ativa:</span>
+					<span>Sessão ativa:</span>
 					<input type="text" bind:value={sessionId} onchange={()=> validateSessionOnBlur({ notifyIfMissing:
 					true })}
 					onblur={() => validateSessionOnBlur({ notifyIfMissing: true })}
@@ -1721,12 +1721,12 @@
 			<button type="button" class="spa-tab {activeSpaView === 'session' ? 'active' : ''}" onclick={()=>
 				(activeSpaView = 'session')}
 				>
-				🎯 1. Ciclo da Sessão & Minha Cartela
+				🎯 Ciclo da sessão e minha cartela
 			</button>
 			<button type="button" class="spa-tab {activeSpaView === 'board_inspector' ? 'active' : ''}" onclick={()=>
 				(activeSpaView = 'board_inspector')}
 				>
-				🔍 2. Situação Completa dos 20 Cards ({situationalBoard.markedAndOccurred.length}/{PLAYER_BOARD_SIZE}
+				🔍 Situação completa dos 20 cartões ({situationalBoard.markedAndOccurred.length}/{PLAYER_BOARD_SIZE}
 				marcados e ocorridos)
 			</button>
 			<button type="button" class="spa-tab {activeSpaView === 'history' ? 'active' : ''}" onclick={()=> {
@@ -1734,7 +1734,7 @@
 				refreshPreviousSessionsHistory();
 				}}
 				>
-				📜 3. Resultados de Sessões Anteriores ({previousSessions.length})
+				📜 Resultados de sessões anteriores ({previousSessions.length})
 			</button>
 		</div>
 
@@ -1748,8 +1748,8 @@
 				</span>
 				<strong>{currentPlayerRecord?.playerName ?? connectedParticipant.playerName}</strong>
 				{#if nameIsLockedBySession}
-				<span class="lock-pill" title="Nome inalterável pois a sessão já recebeu o estado live">
-					🔒 Nome Fixado
+				<span class="lock-pill" title="Nome congelado porque a sessão já recebeu o estado live">
+					🔒 Nome congelado
 				</span>
 				{/if}
 			</div>
@@ -1757,13 +1757,13 @@
 			<button type="button" class="btn btn-sm btn-secondary" disabled={!canMutateDb} onclick={()=>
 				openIdentityModal('register')}
 				>
-				✏️ Alterar Nome / Equipe
+				✏️ Alterar nome/equipe
 			</button>
 			{/if}
 			<button type="button" class="btn btn-sm btn-outline" disabled={!canMutateDb} onclick={()=>
 				openIdentityModal('reaccess')}
 				>
-				🔑 Trocar / Reacessar
+				🔑 Trocar/reabrir
 			</button>
 			<button type="button" class="btn btn-sm btn-ghost" onclick={handleDisconnectParticipant}>
 				Sair
@@ -1772,12 +1772,12 @@
 			<button type="button" class="btn btn-sm btn-primary" disabled={!canMutateDb} onclick={()=>
 				openIdentityModal('register')}
 				>
-				🔐 Ingressar / cadastrar equipe ou usuário
+				🔐 Ingressar/cadastrar equipe ou usuário
 			</button>
 			<button type="button" class="btn btn-sm btn-secondary" disabled={!canMutateDb} onclick={()=>
 				openIdentityModal('reaccess')}
 				>
-				🔄 Reacessar cartela com senha
+				🔄 Reabir cartela com senha
 			</button>
 			{/if}
 		</div>
@@ -1797,8 +1797,8 @@
 				class="step-item {lifecycleStage.stepIndex === 1 ? 'current' : lifecycleStage.stepIndex > 1 ? 'done' : ''}">
 				<span class="step-num">a</span>
 				<div>
-					<strong>Espera por Criação</strong>
-					<small>Até receber "lobby"</small>
+					<strong>Espera por criação</strong>
+					<small>Em seguida, aguarde pela inicialização do lobby</small>
 				</div>
 			</div>
 			<div
@@ -1844,7 +1844,7 @@
 		<h3>Espera ativa pela criação da sessão (<code>bingo/{normalizedSessionInput}</code>)</h3>
 		<p>
 			A sessão <strong>{normalizedSessionInput}</strong> ainda não foi criada pelo administrador.
-			Enquanto o campo <strong>Sessão Ativa</strong> apontar para uma sessão inexistente,
+			Enquanto o campo <strong>Sessão ativa</strong> apontar para uma sessão inexistente,
 			alterações na cartela em cache e no banco de dados permanecem bloqueadas.
 		</p>
 		<div class="waiting-actions">
@@ -1853,10 +1853,10 @@
 				refreshPreviousSessionsHistory();
 				}}
 				>
-				📜 Ver Resultados das Sessões Anteriores
+				📜 Ver resultados das sessões anteriores
 			</button>
 			<a href="/admin" class="btn btn-outline" style="text-decoration: none;">
-				⚙️ Ir ao Painel Admin para Criar Sessão
+				⚙️ Ir ao Painel Admin para criar sessão
 			</a>
 		</div>
 	</section>
@@ -1873,7 +1873,7 @@
 			</strong>
 			{#if snapshot.winners.length > 0}
 			<p>
-				Líder(es) / Vencedor(es) da sessão:
+				Líder(es)/vencedor(es) da sessão:
 				{snapshot.winners
 				.map((w) => `${w.playerName} (${w.eventsMatchedSoFar}/${PLAYER_BOARD_SIZE} acertos)`)
 				.join(', ')}
@@ -1890,7 +1890,7 @@
 		<div class="board-column">
 			{#if !isViewingAuthenticatedBoard}
 			<section class="card-panel auth-prompt-card">
-				<h3>🔐 Identifique sua Equipe ou Participação Avulsa</h3>
+				<h3>🔐 Identifique sua equipe ou participação avulsa</h3>
 				<p>
 					{#if isSessionUnavailable}
 					{sessionValidationMsg ||
@@ -1908,12 +1908,12 @@
 					<button type="button" class="btn btn-primary" disabled={!canMutateDb} onclick={()=>
 						openIdentityModal('register')}
 						>
-						➕ Cadastrar Equipe / Participante Avulso
+						➕ Cadastrar equipe/participante avulso
 					</button>
 					<button type="button" class="btn btn-secondary" disabled={!canMutateDb} onclick={()=>
 						openIdentityModal('reaccess')}
 						>
-						🔑 Já tenho Cartela — Reacessar com senha
+						🔑 Já tenho cartela — reabrir com senha
 					</button>
 				</div>
 			</section>
@@ -1925,21 +1925,21 @@
 					<div>
 						<h2>
 							{#if isSessionUnavailable}
-							🔒 Cartela Bloqueada — Sessão Inexistente (<code>{normalizedSessionInput}</code>)
+							🔒 Cartela bloqueada — sessão inexistente (<code>{normalizedSessionInput}</code>)
 							{:else if !isViewingAuthenticatedBoard}
-							📦 Cartela Temporária em Cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							📦 Cartela temporária em cache ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
 							escolhidos)
 							{:else if canEditBoardSelection}
-							🛠️ Montagem e Marcação da Sua Cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
+							🛠️ Montagem e marcação da sua cartela ({activeSelectedCardIds.length} / {PLAYER_BOARD_SIZE}
 							escolhidos)
 							{:else}
-							🎯 Sua Cartela em Tempo Real — {connectedParticipant?.playerName ?? 'Visitante'}
+							🎯 Sua cartela em tempo real — {connectedParticipant?.playerName ?? 'Visitante'}
 							{/if}
 						</h2>
 						<p class="panel-desc">
 							{#if isSessionUnavailable}
-							Nenhuma edição na cartela em cache nem gravação no banco é permitida até você informar
-							uma sessão já criada no campo <strong>Sessão Ativa</strong> (validado ao sair do campo).
+							Nenhuma edição na cartela em cache nem gravação no sistema é permitida até você informar
+							uma sessão já criada no campo <strong>Sessão ativa</strong> (validado ao sair do campo).
 							{:else if !isViewingAuthenticatedBoard}
 							Cartela salva em cache independente de autenticação (mesmo com a sessão atual em
 							<code>"{currentSessionStatus}"</code>). Ela será transferida somente quando você se
@@ -1964,14 +1964,14 @@
 					<div class="board-builder-actions">
 						<button type="button" class="btn btn-sm btn-outline" disabled={!canEditBoardSelection}
 							onclick={handleRandomizeDraftBoard}>
-							🎲 Sortear 10 Cartas Válidas
+							🎲 Sortear 10 cartas válidas
 						</button>
 						<button type="button" class="btn btn-sm btn-primary" disabled={busyAction !=='' || !canMutateDb
 							|| activeSelectedCardIds.length !==PLAYER_BOARD_SIZE || !draftSelectionValidation.valid}
 							onclick={handleSaveMountedBoard}>
 							{isViewingAuthenticatedBoard
-							? '💾 Salvar Cartela no Banco'
-							: '🔐 Autenticar e Transferir Cartela'}
+							? '💾 Salvar cartela'
+							: '🔐 Autenticar e transferir cartela'}
 						</button>
 					</div>
 					{/if}
@@ -1988,35 +1988,35 @@
 				{:else if !isViewingAuthenticatedBoard && hasGuestCacheDraft}
 				<div class="cache-info-banner">
 					📦 Cartela temporária salva em cache local. Autentique-se nesta sessão ou troque para outra
-					sessão existente e autentique-se para transferir esta cartela.
+					sessão existente e autentique-se para transferir esta cartela para ela.
 				</div>
 				{/if}
 
 				<!-- MÉTRICAS SITUACIONAIS EXIGIDAS NO REQUISITO E -->
 				<div class="situational-metrics-grid">
 					<div class="sit-metric chosen">
-						<span class="sit-label">Cards Escolhidos</span>
+						<span class="sit-label">Cards selecionados</span>
 						<strong>{situationalBoard.chosenCards.length} / {PLAYER_BOARD_SIZE}</strong>
 					</div>
 					<div class="sit-metric unselected">
-						<span class="sit-label">Cards Não Selecionados</span>
+						<span class="sit-label">Cards não selecionados</span>
 						<strong>{situationalBoard.unselectedCards.length} / {TOTAL_BINGO_CARDS -
 							PLAYER_BOARD_SIZE}</strong>
 					</div>
 					<div class="sit-metric marked-hit">
-						<span class="sit-label">Marcados & Concretizados</span>
+						<span class="sit-label">Marcados e ocorridos</span>
 						<strong>{situationalBoard.markedAndOccurred.length}</strong>
 					</div>
 					<div class="sit-metric marked-pending">
-						<span class="sit-label">Marcados & Não Ocorridos</span>
+						<span class="sit-label">Marcados e não ocorridos</span>
 						<strong>{situationalBoard.markedAndNotOccurred.length}</strong>
 					</div>
 					<div class="sit-metric unmarked-hit">
-						<span class="sit-label">Não Marcados & Concretizados</span>
+						<span class="sit-label">Não marcados e ocorridos</span>
 						<strong>{situationalBoard.unmarkedAndOccurred.length}</strong>
 					</div>
 					<div class="sit-metric unselected-hit">
-						<span class="sit-label">Não Selecionados & Ocorridos</span>
+						<span class="sit-label">Não selecionados e ocorridos</span>
 						<strong>{situationalBoard.unselectedAndOccurred.length}</strong>
 					</div>
 				</div>
@@ -2033,14 +2033,14 @@
 				<div class="board-section-block">
 					<div class="sub-header">
 						<h3>
-							✅ Seus Cards Escolhidos na Cartela ({situationalBoard.chosenCards.length} /
+							✅ Seus cards escolhidos na cartela ({situationalBoard.chosenCards.length} /
 							{PLAYER_BOARD_SIZE})
 						</h3>
 						<small>
 							{#if isSessionFinished}
 							Sessão encerrada ("finished") — a marcação de cartas na cartela não é mais permitida.
 							{:else}
-							Clique em "✅ Marcar / Desmarcar" para registrar sua marcação manual na cartela.
+							Clique em "✅ Marcar/desmarcar" para registrar sua marcação manual na cartela.
 							{/if}
 						</small>
 					</div>
@@ -2063,11 +2063,11 @@
 								<code class="card-alias">{card.alias}</code>
 								<span class="situation-pill pill-{card.statusKey}">
 									{#if card.isMarked && card.hasOccurred}
-									✓ Marcado & Concretizado
+									✓ Marcado e concretizado
 									{:else if card.isMarked && !card.hasOccurred}
-									📌 Marcado (Não ocorreu)
+									📌 Marcado (não ocorreu)
 									{:else if !card.isMarked && card.hasOccurred}
-									⚡ Ocorreu (Não marcado)
+									⚡ Ocorreu (não marcado)
 									{:else}
 									⏳ Aguardando
 									{/if}
@@ -2086,12 +2086,12 @@
 									>
 									{#if isSessionFinished}
 									{card.isMarked
-									? '🔒 Marcado por Você (Sessão Encerrada)'
-									: '🔒 Sessão Encerrada (Marcação Bloqueada)'}
+									? '🔒 Marcado por você (sessão encerrada)'
+									: '🔒 Sessão encerrada (marcação bloqueada)'}
 									{:else if isClosingClaimCandidate}
-									🏆 Marcar & Reivindicar BINGO!
+									🏆 Marcar e reivindicar BINGO!
 									{:else}
-									{card.isMarked ? '📌 Marcado por Você (Desmarcar)' : '⭕ Marcar na Cartela'}
+									{card.isMarked ? '📌 Marcado por você (Desmarcar)' : '⭕ Marcar na cartela'}
 									{/if}
 								</button>
 
@@ -2099,7 +2099,7 @@
 								<button type="button" class="btn btn-sm btn-ghost" disabled={!canEditBoardSelection}
 									onclick={()=> handleToggleDraftCard(card.id)}
 									>
-									✕ Remover da Cartela
+									✕ Remover da cartela
 								</button>
 								{/if}
 							</div>
@@ -2112,12 +2112,12 @@
 				<div class="board-section-block unselected-block">
 					<div class="sub-header">
 						<h3>
-							🚫 Cards Não Selecionados na Sua Cartela ({situationalBoard.unselectedCards.length} /
+							🚫 Cards não selecionados na sua cartela ({situationalBoard.unselectedCards.length} /
 							{TOTAL_BINGO_CARDS - PLAYER_BOARD_SIZE})
 						</h3>
 						<small>
 							{#if canEditBoardSelection}
-							Clique em "+ Incluir na Cartela" caso queira substituir um card.
+							Clique em "+ Incluir na cartela" caso queira substituir um card.
 							{:else if isSessionUnavailable}
 							Edições bloqueadas enquanto a sessão selecionada não existir.
 							{:else}
@@ -2135,7 +2135,7 @@
 								<span
 									class="situation-pill {card.hasOccurred ? 'pill-unselected-occurred' : 'pill-muted'}">
 									{card.hasOccurred
-									? '⚡ Concretizado (Fora da cartela)'
+									? '⚡ Concretizado (fora da cartela)'
 									: 'Não selecionado • Não ocorreu'}
 								</span>
 							</div>
@@ -2147,7 +2147,7 @@
 								<button type="button" class="btn btn-sm btn-outline" disabled={!canEditBoardSelection}
 									onclick={()=> handleToggleDraftCard(card.id)}
 									>
-									+ Incluir na Cartela
+									+ Incluir na cartela
 								</button>
 							</div>
 							{/if}
@@ -2163,7 +2163,7 @@
 			<section class="card-panel">
 				<div class="panel-header">
 					<div>
-						<h2>🏆 Placar da Sessão Atual (<code>{snapshot.sessionId}</code>)</h2>
+						<h2>🏆 Placar da sessão atual (<code>{snapshot.sessionId}</code>)</h2>
 						<p class="panel-desc">
 							Classificação oficial em tempo real pelos acertos validados nas cartelas da sessão.
 						</p>
@@ -2193,8 +2193,8 @@
 								</strong>
 								<small>
 									{entry.participantType === PARTICIPANT_TYPE.TEAM
-									? '🏁 Equipe Inscrita'
-									: '👤 Participante Avulso'}
+									? '🏁 Equipe inscrita'
+									: '👤 Participante avulso'}
 								</small>
 							</div>
 						</div>
@@ -2213,7 +2213,7 @@
 			<section class="card-panel">
 				<div class="panel-header">
 					<div>
-						<h2>📜 Sessões Anteriores</h2>
+						<h2>📜 Sessões anteriores</h2>
 						<p class="panel-desc">
 							Consulte resultados e pontuações anteriores de todas as equipes e usuários.
 						</p>
@@ -2223,7 +2223,7 @@
 						refreshPreviousSessionsHistory();
 						}}
 						>
-						Ver Tudo ({previousSessions.length})
+						Ver tudo ({previousSessions.length})
 					</button>
 				</div>
 
@@ -2232,7 +2232,7 @@
 					<p>Nenhuma sessão anterior encontrada no armazenamento atual.</p>
 					<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
 						onclick={handleSeedPreviousSessionsDemo}>
-						🧪 Carregar 2 Sessões Anteriores de Demonstração
+						🧪 Carregar 2 sessões anteriores de demonstração
 					</button>
 				</div>
 				{:else}
@@ -2263,7 +2263,7 @@
 	<section class="card-panel">
 		<div class="panel-header">
 			<div>
-				<h2>🔍 Consulta Situacional Completa da Cartela (20 Eventos do Catálogo)</h2>
+				<h2>🔍 Consulta ampla da cartela (20 eventos do catálogo)</h2>
 				<p class="panel-desc">
 					Visão consolidada mostrando cards escolhidos, cards não selecionados e quais cards
 					marcados e não marcados se concretizaram na sessão <code>{snapshot.sessionId}</code>.
@@ -2284,17 +2284,17 @@
 				<button type="button" class="chip {boardFilterMode === 'unselected' ? 'active' : ''}" onclick={()=>
 					(boardFilterMode = 'unselected')}
 					>
-					Não Selecionados ({situationalBoard.unselectedCards.length})
+					Não selecionados ({situationalBoard.unselectedCards.length})
 				</button>
 				<button type="button" class="chip {boardFilterMode === 'marked_occurred' ? 'active' : ''}" onclick={()=>
 					(boardFilterMode = 'marked_occurred')}
 					>
-					Marcados & Concretizados ({situationalBoard.markedAndOccurred.length})
+					Marcados e concretizados ({situationalBoard.markedAndOccurred.length})
 				</button>
 				<button type="button" class="chip {boardFilterMode === 'unmarked_occurred' ? 'active' : ''}"
 					onclick={()=> (boardFilterMode = 'unmarked_occurred')}
 					>
-					Não Marcados & Concretizados ({situationalBoard.unmarkedAndOccurred.length})
+					Não marcados mas concretizados ({situationalBoard.unmarkedAndOccurred.length})
 				</button>
 			</div>
 		</div>
@@ -2304,11 +2304,11 @@
 				<thead>
 					<tr>
 						<th>ID</th>
-						<th>Evento do Bingo</th>
-						<th>Na Sua Cartela?</th>
-						<th>Marcado por Você?</th>
-						<th>Concretizado na Sessão?</th>
-						<th>Diagnóstico Situacional</th>
+						<th>Evento do bingo</th>
+						<th>Na sua cartela?</th>
+						<th>Marcado por você?</th>
+						<th>Concretizado na sessão?</th>
+						<th>Detalhamento</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -2356,7 +2356,7 @@
 	<section class="card-panel">
 		<div class="panel-header">
 			<div>
-				<h2>📜 Resultados e Pontuação das Sessões de Todas as Equipes e Usuários</h2>
+				<h2>📜 Resultados e pontuação das sessões de todas as equipes e usuários</h2>
 				<p class="panel-desc">
 					Consulte o placar consolidado, os vencedores, os eventos concretizados e as cartelas de
 					cada participante em todas as sessões anteriores e atuais.
@@ -2366,11 +2366,11 @@
 			<div class="history-toolbar">
 				<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
 					onclick={handleSeedPreviousSessionsDemo}>
-					🧪 Popular 2 Sessões Anteriores de Demonstração
+					🧪 Popular 2 sessões anteriores de demonstração
 				</button>
 				<button type="button" class="btn btn-sm btn-outline" disabled={loadingHistory}
 					onclick={refreshPreviousSessionsHistory}>
-					↻ Atualizar Histórico
+					↻ Atualizar histórico
 				</button>
 			</div>
 		</div>
@@ -2379,7 +2379,7 @@
 		<div class="empty-state-box">
 			<p>Nenhuma sessão registrada no histórico ainda.</p>
 			<small>
-				Clique em <strong>"🧪 Popular 2 Sessões Anteriores de Demonstração"</strong> acima para
+				Clique em <strong>"🧪 Popular 2 sessões anteriores de demonstração"</strong> acima para
 				inspecionar resultados completos de sessões anteriores.
 			</small>
 		</div>
@@ -2407,13 +2407,13 @@
 					<button type="button" class="btn btn-sm btn-outline" onclick={()=>
 						(expandedHistorySessionId = isExpanded ? null : sess.sessionId)}
 						>
-						{isExpanded ? '▲ Ocultar Cartelas' : '▼ Ver Placar e Cartelas Detalhadas'}
+						{isExpanded ? '▲ Ocultar cartelas' : '▼ Ver placar e cartelas detalhadas'}
 					</button>
 				</div>
 
 				{#if sess.winners.length > 0}
 				<div class="history-winners-strip">
-					🏆 Melhor Pontuação / Vencedor(es):
+					🏆 Melhor pontuação/vencedor(es):
 					{#each sess.winners as w}
 					<span class="winner-chip">
 						{w.playerName} ({w.eventsMatchedSoFar}/{PLAYER_BOARD_SIZE})
@@ -2476,12 +2476,11 @@
 				<div>
 					<h2 id="dialog-identity-title">
 						{dialogMode === 'reaccess'
-						? '🔑 Reacessar Cartela de Equipe / Usuário'
-						: '🔐 Identificação Participativa no Mousetrap Bingo'}
+						? '🔑 Reabrir cartela de equipe/usuário'
+						: '🔐 Identificação participativa no Mousetrap Bingo'}
 					</h2>
 					<p class="dialog-subtitle">
-						Nome de participação e senha criptografados no backend (<code>AES-256-GCM</code> +
-						<code>scrypt</code>).
+						Nome de participação e senha criptografados em armazenamento.
 					</p>
 				</div>
 				<button type="button" class="dialog-close" aria-label="Fechar diálogo" onclick={()=> (showIdentityDialog
@@ -2498,7 +2497,7 @@
 					teamRegistrationError = '';
 					}}
 					>
-					➕ Cadastrar / Atualizar Participação
+					➕ Cadastrar/atualizar participação
 				</button>
 				<button type="button" class="mode-tab {dialogMode === 'reaccess' ? 'active' : ''}" onclick={()=> {
 					dialogMode = 'reaccess';
@@ -2506,13 +2505,13 @@
 					teamRegistrationError = '';
 					}}
 					>
-					🔄 Reacessar Cartela Existente
+					🔄 Reabir cartela existente
 				</button>
 			</div>
 
 			<!-- AVISO REGULAMENTAR OBRIGATÓRIO (REQUISITO F) -->
 			<div class="disclaimer-box" role="note">
-				<strong>⚠️ Aviso sobre Créditos de Participação e Inalterabilidade</strong>
+				<strong>⚠️ Aviso sobre créditos de participação e inalterabilidade</strong>
 				<p style="white-space: pre-line">
 					{PARTICIPATION_CREDIT_DISCLAIMER.generic}{PARTICIPATION_CREDIT_DISCLAIMER.individual}</p>
 			</div>
@@ -2520,10 +2519,10 @@
 			<form class="dialog-form" onsubmit={handleSubmitIdentityDialog}>
 				<!-- BOTÃO TOGGLE QUE ALTERNA DA ESQUERDA PARA A DIREITA E VICE-VERSA (REQUISITO F) -->
 				<div class="toggle-section">
-					<span class="toggle-section-label">Modo de Participação no Bingo:</span>
+					<span class="toggle-section-label">Modo de participação no bingo:</span>
 					<div class="toggle-control-row">
 						<span class="toggle-side-label {!isAvulsoToggleRight ? 'active-side' : ''}">
-							🏁 Equipe do Torneio
+							🏁 Equipe do torneio
 						</span>
 
 						<button type="button" role="switch" aria-checked={isAvulsoToggleRight}
@@ -2534,7 +2533,7 @@
 						</button>
 
 						<span class="toggle-side-label {isAvulsoToggleRight ? 'active-side' : ''}">
-							👤 Participação Avulsa
+							👤 Participação avulsa
 						</span>
 					</div>
 				</div>
@@ -2543,7 +2542,7 @@
 				<!-- MODO ESQUERDA: REPRESENTA UMA EQUIPE INSCRITA NO TORNEIO MOUSETRAP -->
 				<div class="field-group">
 					<label for="team-select">
-						Selecione a equipe inscrita no torneio Mousetrap para incorporar seu nome:
+						Selecione a equipe inscrita no torneio Mousetrap para associar sua participação a ela:
 					</label>
 					<select id="team-select" bind:value={selectedTeamId} onchange={()=> {
 						teamRegistrationError = '';
@@ -2565,7 +2564,7 @@
 					</small>
 					{:else}
 					<small class="field-hint">
-						Nome incorporado na cartela:
+						Nome registrado na cartela:
 						<strong>
 							{REGISTERED_TOURNAMENT_TEAMS.find((t) => t.id === selectedTeamId)?.name}
 						</strong>
@@ -2577,7 +2576,7 @@
 				<div class="individual-name-fields-row">
 					<div class="field-group individual-name-col">
 						<label for="custom-participant-name">
-							Nome de Participação Avulsa (não pode conter 75% ou mais das palavras de outro
+							Nome de participação avulsa (não pode conter 75% ou mais das palavras de outro
 							participante):
 						</label>
 						<input id="custom-participant-name" type="text" bind:value={customParticipantName} oninput={()=>
@@ -2619,7 +2618,7 @@
 					{#if showNewIndividualNameField && dialogMode === 'register'}
 					<div class="field-group individual-name-col">
 						<label for="new-custom-participant-name">
-							Novo Nome de Participação Avulsa (deve ser diferente do seu atual):
+							Novo nome de participação avulsa (deve ser diferente do seu atual):
 						</label>
 						<input id="new-custom-participant-name" type="text" bind:value={newCustomParticipantName}
 							oninput={()=> {
@@ -2652,12 +2651,12 @@
 				<!-- CAMPO DE SENHA CRIPTOGRAFADA NO BACKEND (REQUISITO E) -->
 				<div class="field-group">
 					<label for="participant-passwd">
-						Senha secreta (mínimo 4 caracteres — criptografada no backend):
+						Senha secreta (mínimo 4 caracteres — criptografada em armazenamento):
 					</label>
 					<input id="participant-passwd" type="password" bind:value={passwdInput}
-						placeholder="Digite sua senha para proteger e reacessar sua cartela" required minlength="4" />
+						placeholder="Digite sua senha para proteger e reabrir sua cartela" required minlength="4" />
 					<small class="field-hint">
-						Guarde sua senha: ela permite reacessar, marcar e consultar sua cartela a qualquer
+						Guarde sua senha: ela permite reabrir, marcar e consultar sua cartela a qualquer
 						momento posterior à criação da sessão.
 					</small>
 				</div>
@@ -2677,11 +2676,11 @@
 						onfocus={handleConfirmButtonMouseOver} disabled={dialogSubmitting || (dialogMode==='register' &&
 						isAvulsoToggleRight && !showNewIndividualNameField && !clientOriginalityCheck.valid)}>
 						{#if dialogSubmitting}
-						Processando Criptografia no Backend...
+						Processando ação...
 						{:else if dialogMode === 'reaccess'}
-						🔑 Autenticar e Reacessar Cartela
+						🔑 Autenticar e reabrir cartela
 						{:else}
-						🔐 Confirmar e Criptografar Participação
+						🔐 Confirmar e criptografar participação
 						{/if}
 					</button>
 				</div>
