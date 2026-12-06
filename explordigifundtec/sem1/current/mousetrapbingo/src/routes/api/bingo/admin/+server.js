@@ -1,6 +1,8 @@
 import { json } from '@sveltejs/kit';
 import {
+	ADMIN_ALREADY_REGISTERED_ERR_MSG,
 	ADMIN_MIN_PASSWD_LEN,
+	MAX_ADMIN_OPERATORS,
 	createBingoDatabase,
 	validateAdminRegistration
 } from '$lib/db/bingoDatabase.js';
@@ -14,8 +16,8 @@ import {
 
 /**
  * GET /api/bingo/admin
- * Retorna metadados de autenticação de administrador/operador (comprimento mínimo de senha = 12)
- * e valida o `authToken` de sessão administrativa quando `adminId` + `authToken` são informados.
+ * Retorna metadados de autenticação de administrador/operador (comprimento mínimo de senha = 12,
+ * limite máximo de operadores = 1) e valida o `authToken` administrativo quando informado.
  */
 export async function GET({ url }) {
 	const adminId = url.searchParams.get('adminId');
@@ -28,7 +30,9 @@ export async function GET({ url }) {
 	let verifiedPayload = null;
 	if (adminId && authToken) {
 		const check = verifyAdminAuthToken(authToken);
-		if (check.valid && check.payload?.adminId === adminId) {
+		const matchesSoleOperator =
+			operators.length === 0 || operators.some((adm) => adm?.adminId === adminId);
+		if (check.valid && check.payload?.adminId === adminId && matchesSoleOperator) {
 			authenticated = true;
 			verifiedPayload = check.payload;
 		}
@@ -37,6 +41,8 @@ export async function GET({ url }) {
 	return json({
 		ok: true,
 		minPasswdLen: ADMIN_MIN_PASSWD_LEN,
+		maxOperators: MAX_ADMIN_OPERATORS,
+		hasRegisteredAdmin: operators.length >= MAX_ADMIN_OPERATORS,
 		authenticated,
 		admin: verifiedPayload,
 		operatorsCount: operators.length
@@ -46,9 +52,10 @@ export async function GET({ url }) {
 /**
  * POST /api/bingo/admin
  * Segue o mesmo padrão criptográfico dos participantes (`AES-256-GCM` + `scrypt` + token HMAC),
- * exigindo comprimento mínimo de 12 caracteres para a senha do administrador/operador:
- * - `register`: cadastra (ou reautentica com senha válida) um administrador/operador
- * - `reaccess`: autentica um administrador/operador existente via nome + senha (>= 12 caracteres)
+ * exigindo comprimento mínimo de 12 caracteres para a senha e permitindo o upsert de APENAS UM
+ * usuário administrador/operador no banco de dados:
+ * - `register`: cadastra o único administrador/operador permitido (ou atualiza-o mediante sua senha válida); rejeita qualquer segundo operador com HTTP 409
+ * - `reaccess`: autentica o único administrador/operador existente via nome + senha (>= 12 caracteres)
  * - `verify`: valida a assinatura e o escopo de um `authToken` administrativo
  */
 export async function POST({ request }) {
@@ -61,25 +68,6 @@ export async function POST({ request }) {
 
 	const action = body?.action || 'register';
 	const db = createBingoDatabase();
-
-	if (action === 'verify') {
-		const check = verifyAdminAuthToken(body?.authToken ?? '');
-		const matchesId = !body?.adminId || check.payload?.adminId === body.adminId;
-		const valid = Boolean(check.valid && matchesId);
-		return json(
-			{
-				ok: valid,
-				valid,
-				payload: valid ? check.payload : null,
-				...(valid
-					? {}
-					: {
-							error: 'Sessão administrativa inválida ou expirada. Autentique-se novamente.'
-						})
-			},
-			{ status: valid ? 200 : 401 }
-		);
-	}
 
 	const clientAdmins = Array.isArray(body?.existingAdmins) ? body.existingAdmins : [];
 	if (db.useLocalFallback && clientAdmins.length > 0) {
@@ -94,6 +82,28 @@ export async function POST({ request }) {
 		}
 	}
 	const mergedAdmins = Array.from(mergedById.values());
+
+	if (action === 'verify') {
+		const check = verifyAdminAuthToken(body?.authToken ?? '');
+		const matchesId = !body?.adminId || check.payload?.adminId === body.adminId;
+		const matchesSoleOperator =
+			mergedAdmins.length === 0 ||
+			mergedAdmins.some((adm) => adm?.adminId === check.payload?.adminId);
+		const valid = Boolean(check.valid && matchesId && matchesSoleOperator);
+		return json(
+			{
+				ok: valid,
+				valid,
+				payload: valid ? check.payload : null,
+				...(valid
+					? {}
+					: {
+							error: 'Sessão administrativa inválida ou expirada. Autentique-se novamente.'
+						})
+			},
+			{ status: valid ? 200 : 401 }
+		);
+	}
 
 	if (action === 'register') {
 		const validation = validateAdminRegistration({
@@ -115,7 +125,7 @@ export async function POST({ request }) {
 		const resolvedName = validation.resolvedName;
 		const finalAdminId = deriveAdminId({ adminName: resolvedName });
 
-		const existingAdmin =
+		const existingSameAdmin =
 			mergedAdmins.find(
 				(adm) =>
 					adm?.adminId === finalAdminId ||
@@ -123,7 +133,27 @@ export async function POST({ request }) {
 						adm.adminName.trim().toLowerCase() === resolvedName.toLowerCase())
 			) ?? null;
 
-		const credentialsToCheck = body?.storedCredentials ?? existingAdmin?.credentials ?? null;
+		const hasOtherRegisteredAdmin = mergedAdmins.some(
+			(adm) => adm?.adminId && adm.adminId !== (existingSameAdmin?.adminId ?? finalAdminId)
+		);
+
+		if (
+			hasOtherRegisteredAdmin ||
+			(!existingSameAdmin && mergedAdmins.length >= MAX_ADMIN_OPERATORS)
+		) {
+			return json(
+				{
+					ok: false,
+					code: 'ADMIN_LIMIT_REACHED',
+					field: 'adminName',
+					error: ADMIN_ALREADY_REGISTERED_ERR_MSG
+				},
+				{ status: 409 }
+			);
+		}
+
+		const targetAdminId = existingSameAdmin?.adminId ?? finalAdminId;
+		const credentialsToCheck = body?.storedCredentials ?? existingSameAdmin?.credentials ?? null;
 		if (credentialsToCheck) {
 			const passOk = verifyEncryptedAdminCredentials(body?.passwd ?? '', credentialsToCheck);
 			if (!passOk) {
@@ -131,7 +161,7 @@ export async function POST({ request }) {
 					{
 						ok: false,
 						field: 'passwd',
-						error: 'Este administrador/operador já está cadastrado e a senha informada não confere.'
+						error: 'O único administrador/operador já está cadastrado e a senha informada não confere.'
 					},
 					{ status: 403 }
 				);
@@ -145,19 +175,19 @@ export async function POST({ request }) {
 
 		try {
 			const operator = await db.upsertAdminOperator({
-				adminId: finalAdminId,
+				adminId: targetAdminId,
 				adminName: resolvedName,
 				credentials
 			});
 
 			const authToken = issueAdminAuthToken({
-				adminId: finalAdminId,
+				adminId: targetAdminId,
 				adminName: resolvedName
 			});
 
 			return json({
 				ok: true,
-				adminId: finalAdminId,
+				adminId: targetAdminId,
 				adminName: resolvedName,
 				role: 'admin',
 				authToken,
@@ -165,12 +195,14 @@ export async function POST({ request }) {
 				operator
 			});
 		} catch (err) {
+			const isLimitErr = err?.message === ADMIN_ALREADY_REGISTERED_ERR_MSG;
 			return json(
 				{
 					ok: false,
+					code: isLimitErr ? 'ADMIN_LIMIT_REACHED' : null,
 					error: err?.message || 'Erro ao registrar administrador/operador.'
 				},
-				{ status: 422 }
+				{ status: isLimitErr ? 409 : 422 }
 			);
 		}
 	}

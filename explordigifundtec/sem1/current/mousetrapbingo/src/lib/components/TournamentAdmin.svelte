@@ -8,11 +8,13 @@
 		validateCardSelection
 	} from '$lib/db/cardingSeed.js';
 	import {
+		ADMIN_ALREADY_REGISTERED_ERR_MSG,
 		ADMIN_MIN_PASSWD_LEN,
 		CARD_STATE,
 		DEFAULT_SESSION_ID,
 		LOG_OPERATION_LABELS,
 		LOG_OPERATION_TYPE,
+		MAX_ADMIN_OPERATORS,
 		PARTICIPANT_TYPE,
 		REGISTERED_TOURNAMENT_TEAMS,
 		SESSION_STATUS,
@@ -27,9 +29,10 @@
 	let thresholdDistanceMeters = $state(1550);
 	let forceLocalMode = $state(!isFirebaseConfigured);
 
-	// Estado de autenticação do administrador/operador (padrão AES-256-GCM + scrypt, senha >= 12 caracteres)
+	// Estado de autenticação do administrador/operador (padrão AES-256-GCM + scrypt, senha >= 12 caracteres, limite de 1 operador)
 	let connectedAdmin = $state(null); // { adminId, adminName, role: 'admin', authToken, credentials }
 	let knownAdminOperators = $state([]);
+	let serverHasRegisteredAdmin = $state(false);
 	let showAdminIdentityDialog = $state(false);
 	let adminDialogMode = $state('register'); // 'register' | 'reaccess'
 	let adminNameInput = $state('');
@@ -90,6 +93,12 @@
 		Boolean(connectedAdmin?.adminId && connectedAdmin?.authToken)
 	);
 
+	let hasRegisteredAdmin = $derived(
+		serverHasRegisteredAdmin || knownAdminOperators.length >= MAX_ADMIN_OPERATORS
+	);
+
+	let soleRegisteredAdmin = $derived(knownAdminOperators[0] ?? null);
+
 	let adminPasswdTrimmedLen = $derived(adminPasswdInput.trim().length);
 
 	let clientAdminValidation = $derived(
@@ -138,6 +147,15 @@
 		} catch {
 			// Ignora erro de listagem local/remota
 		}
+		try {
+			const res = await fetch('/api/bingo/admin');
+			if (res.ok) {
+				const meta = await res.json();
+				serverHasRegisteredAdmin = Boolean(meta?.hasRegisteredAdmin);
+			}
+		} catch {
+			// Mantém o estado local caso o endpoint não responda
+		}
 	}
 
 	async function verifyStoredAdminSession() {
@@ -149,7 +167,8 @@
 				body: JSON.stringify({
 					action: 'verify',
 					adminId: connectedAdmin.adminId,
-					authToken: connectedAdmin.authToken
+					authToken: connectedAdmin.authToken,
+					existingAdmins: knownAdminOperators
 				})
 			});
 			const data = await res.json();
@@ -167,19 +186,23 @@
 		}
 	}
 
-	function openAdminIdentityModal(mode = 'register') {
-		adminDialogMode = mode;
+	function openAdminIdentityModal(mode) {
+		const resolvedMode =
+			mode ?? (hasRegisteredAdmin ? 'reaccess' : 'register');
+		adminDialogMode = resolvedMode;
 		adminDialogServerError = '';
 		adminPasswdInput = '';
 		if (connectedAdmin?.adminName && !adminNameInput.trim()) {
 			adminNameInput = connectedAdmin.adminName;
+		} else if (soleRegisteredAdmin?.adminName && !adminNameInput.trim() && resolvedMode === 'reaccess') {
+			adminNameInput = soleRegisteredAdmin.adminName;
 		}
 		showAdminIdentityDialog = true;
 	}
 
 	async function ensureAdminAuthorized(actionDesc = 'realizar esta operação administrativa') {
 		if (!isAdminAuthenticated) {
-			openAdminIdentityModal('register');
+			openAdminIdentityModal(hasRegisteredAdmin ? 'reaccess' : 'register');
 			showFeedback(
 				`Autenticação obrigatória: identifique-se como administrador/operador (senha mínima de ${ADMIN_MIN_PASSWD_LEN} caracteres) para ${actionDesc}.`,
 				'error'
@@ -228,6 +251,15 @@
 						adm?.adminName &&
 						adm.adminName.trim().toLowerCase() === cleanName.toLowerCase()
 				) ?? null;
+
+			if (
+				adminDialogMode === 'register' &&
+				knownAdminOperators.length >= MAX_ADMIN_OPERATORS &&
+				!existingMatch
+			) {
+				adminDialogServerError = ADMIN_ALREADY_REGISTERED_ERR_MSG;
+				return;
+			}
 
 			const response = await fetch('/api/bingo/admin', {
 				method: 'POST',
@@ -728,19 +760,22 @@
 
 		<div class="admin-auth-actions">
 			{#if isAdminAuthenticated}
-			<button type="button" class="btn btn-sm btn-outline" onclick={()=> openAdminIdentityModal('reaccess')}
+			<button type="button" class="btn btn-sm btn-outline" onclick={()=> openAdminIdentityModal('register')}
 				>
-				🔑 Trocar/reabrir operador
+				🔄 Atualizar credencial do operador único
 			</button>
 			<button type="button" class="btn btn-sm btn-danger-outline" onclick={handleDisconnectAdmin}>
 				Sair
 			</button>
 			{:else}
+			{#if !hasRegisteredAdmin}
 			<button type="button" class="btn btn-sm btn-primary" onclick={()=> openAdminIdentityModal('register')}
 				>
-				🔐 Cadastrar/autenticar operador
+				🔐 Cadastrar único operador
 			</button>
-			<button type="button" class="btn btn-sm btn-secondary" onclick={()=> openAdminIdentityModal('reaccess')}
+			{/if}
+			<button type="button" class="btn btn-sm {hasRegisteredAdmin ? 'btn-primary' : 'btn-secondary'}"
+				onclick={()=> openAdminIdentityModal('reaccess')}
 				>
 				🔄 Reabrir painel com senha
 			</button>
@@ -758,17 +793,22 @@
 				Todas as operações de controle de sessão, registro de ocorrências e inicialização de
 				jogadores exigem autenticação criptografada em armazenamento (<code>AES-256-GCM</code> +
 				<code>scrypt</code> + token <code>HMAC-SHA256</code>) com senha mínima de
-				<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>.
+				<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>. Para preservar a integridade do jogo, é
+				permitido o upsert de <strong>apenas {MAX_ADMIN_OPERATORS} administrador/operador</strong> no
+				banco de dados.
 			</p>
 		</div>
 		<div class="admin-auth-prompt-buttons">
+			{#if !hasRegisteredAdmin}
 			<button type="button" class="btn btn-primary" onclick={()=> openAdminIdentityModal('register')}
 				>
-				➕ Cadastrar/autenticar operador
+				➕ Cadastrar único operador
 			</button>
-			<button type="button" class="btn btn-secondary" onclick={()=> openAdminIdentityModal('reaccess')}
+			{/if}
+			<button type="button" class="btn {hasRegisteredAdmin ? 'btn-primary' : 'btn-secondary'}" onclick={()=>
+				openAdminIdentityModal('reaccess')}
 				>
-				🔑 Já sou operador — reabrir com senha
+				🔑 Já sou o operador — reabrir com senha
 			</button>
 		</div>
 	</section>
@@ -1258,23 +1298,28 @@
 					adminDialogServerError = '';
 					}}
 					>
-					➕ Cadastrar/autenticar operador
+					{hasRegisteredAdmin ? '🔄 Atualização do operador único' : '➕ Cadastrar único operador'}
 				</button>
 				<button type="button" class="mode-tab {adminDialogMode === 'reaccess' ? 'active' : ''}" onclick={()=> {
 					adminDialogMode = 'reaccess';
 					adminDialogServerError = '';
 					}}
 					>
-					🔄 Reabrir operador existente
+					🔑 Reabrir operador único
 				</button>
 			</div>
 
 			<div class="admin-security-note" role="note">
-				<strong>🛡️ Credencial operacional</strong>
+				<strong>🛡️ Credencial operacional única (limite: {MAX_ADMIN_OPERATORS} operador[es])</strong>
 				<p>
 					Segue o mesmo padrão criptográfico aplicado aos participantes do bingo, exigindo
-					<strong>no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres</strong> na senha secreta do
-					administrador/operador.
+					<strong>no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres</strong> na senha secreta e permitindo a
+					manipulação de <strong>apenas {MAX_ADMIN_OPERATORS} administrador(es)/operador(es)</strong> no banco
+					de
+					dados.
+					{#if hasRegisteredAdmin}
+					O operador único já está cadastrado — novos nomes de operador estão vedados.
+					{/if}
 				</p>
 			</div>
 

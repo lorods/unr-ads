@@ -22,10 +22,14 @@ export const TEAM_ALREADY_REGISTERED_ERROR_MESSAGE =
 	'Erro: esta equipe do torneio já está registrada na sessão atual. Selecione outra equipe.';
 
 /**
- * Comprimento mínimo de senha para participantes e para administradores/operadores.
+ * Comprimento mínimo de senha para participantes e para administradores/operadores,
+ * e limite estrito de apenas 1 usuário administrador/operador no banco de dados.
  */
 export const PARTICIPANT_MIN_PASSWD_LEN = 4;
 export const ADMIN_MIN_PASSWD_LEN = 12;
+export const MAX_ADMIN_OPERATORS = 1;
+export const ADMIN_ALREADY_REGISTERED_ERR_MSG =
+	'Já existe o único administrador/operador permitido cadastrado no banco de dados. Novos cadastros estão bloqueados para preservar a integridade do jogo.';
 
 /**
  * Limiar de semelhança vocabular (75% ou mais das palavras de outro nome de participação).

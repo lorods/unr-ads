@@ -20,7 +20,9 @@ import {
 	validateCardSelection
 } from './cardingSeed.js';
 import {
+	ADMIN_ALREADY_REGISTERED_ERR_MSG,
 	ADMIN_MIN_PASSWD_LEN,
+	MAX_ADMIN_OPERATORS,
 	ORIGINALITY_ERROR_MESSAGE,
 	PARTICIPANT_TYPE,
 	PARTICIPATION_CREDIT_DISCLAIMER,
@@ -35,8 +37,10 @@ import {
 import { REGISTERED_TOURNAMENT_TEAMS } from './tournamentTeamsSeed.js';
 
 export {
+	ADMIN_ALREADY_REGISTERED_ERR_MSG,
 	ADMIN_MIN_PASSWD_LEN,
 	EXPECTED_NOT_IN_BOARD_COUNT,
+	MAX_ADMIN_OPERATORS,
 	ORIGINALITY_ERROR_MESSAGE,
 	PARTICIPANT_TYPE,
 	PARTICIPATION_CREDIT_DISCLAIMER,
@@ -150,7 +154,10 @@ function getOrLoadLocalAdminsStore() {
 				if (Array.isArray(parsed)) {
 					localAdminsStore.clear();
 					for (const [id, data] of parsed) {
-						if (id && data) localAdminsStore.set(id, data);
+						if (id && data) {
+							localAdminsStore.set(id, data);
+							if (localAdminsStore.size >= MAX_ADMIN_OPERATORS) break;
+						}
 					}
 				}
 			}
@@ -2877,7 +2884,7 @@ export class BingoDatabase {
 	}
 
 	/**
-	 * Hidrata operadores conhecidos do cliente na memória do servidor quando em modo local fallback.
+	 * Hidrata o único operador conhecido do cliente na memória do servidor quando em modo local fallback.
 	 * @param {Array<object>} [adminsList=[]]
 	 */
 	hydrateLocalFallbackAdmins(adminsList = []) {
@@ -2885,20 +2892,25 @@ export class BingoDatabase {
 		const store = getOrLoadLocalAdminsStore();
 		for (const adm of adminsList) {
 			if (!adm?.adminId) continue;
-			if (!store.has(adm.adminId)) {
+			if (store.has(adm.adminId)) {
+				store.set(adm.adminId, { ...adm });
+				break;
+			}
+			if (store.size < MAX_ADMIN_OPERATORS) {
 				store.set(adm.adminId, { ...adm });
 			}
+			if (store.size >= MAX_ADMIN_OPERATORS) break;
 		}
 	}
 
 	/**
-	 * Lista todos os administradores/operadores cadastrados.
+	 * Lista todos os administradores/operadores cadastrados (máximo de 1 permitido).
 	 * @returns {Promise<Array<object>>}
 	 */
 	async listAdminOperators() {
 		if (this.useLocalFallback) {
 			const store = getOrLoadLocalAdminsStore();
-			return Array.from(store.values());
+			return Array.from(store.values()).slice(0, MAX_ADMIN_OPERATORS);
 		}
 
 		const snap = await getDocs(this.adminsColRef);
@@ -2906,7 +2918,9 @@ export class BingoDatabase {
 	}
 
 	/**
-	 * Cadastra ou atualiza um administrador/operador com suas credenciais criptografadas.
+	 * Realiza o upsert de APENAS UM administrador/operador no banco de dados.
+	 * Se já existir um operador cadastrado com `adminId` distinto, rejeita a operação
+	 * para preservar a integridade do jogo.
 	 *
 	 * @param {object} params
 	 * @param {string} params.adminId
@@ -2923,6 +2937,10 @@ export class BingoDatabase {
 		if (this.useLocalFallback) {
 			const store = getOrLoadLocalAdminsStore();
 			const existing = store.get(cleanId);
+			if (!existing && store.size >= MAX_ADMIN_OPERATORS) {
+				throw new Error(ADMIN_ALREADY_REGISTERED_ERR_MSG);
+			}
+
 			const nowIso = new Date().toISOString();
 			const payload = {
 				adminId: cleanId,
@@ -2937,15 +2955,21 @@ export class BingoDatabase {
 			return payload;
 		}
 
-		const existingSnap = await getDoc(this.adminDocRef(cleanId));
+		const allAdminsSnap = await getDocs(this.adminsColRef);
+		const hasOtherAdmin = allAdminsSnap.docs.some((d) => d.id !== cleanId);
+		if (hasOtherAdmin || (!allAdminsSnap.docs.some((d) => d.id === cleanId) && allAdminsSnap.size >= MAX_ADMIN_OPERATORS)) {
+			throw new Error(ADMIN_ALREADY_REGISTERED_ERR_MSG);
+		}
+
+		const existingDoc = allAdminsSnap.docs.find((d) => d.id === cleanId) ?? null;
 		const timestamp = serverTimestamp();
 		const batch = writeBatch(this.db);
 		const payload = {
 			adminId: cleanId,
 			adminName: cleanName,
 			role: 'admin',
-			credentials: credentials ?? (existingSnap.exists() ? existingSnap.data()?.credentials : null),
-			...(existingSnap.exists() ? {} : { createdAt: timestamp }),
+			credentials: credentials ?? (existingDoc ? existingDoc.data()?.credentials : null),
+			...(existingDoc ? {} : { createdAt: timestamp }),
 			updatedAt: timestamp
 		};
 		batch.set(this.adminDocRef(cleanId), payload, { merge: true });
