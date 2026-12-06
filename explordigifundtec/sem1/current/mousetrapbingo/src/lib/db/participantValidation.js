@@ -22,6 +22,12 @@ export const TEAM_ALREADY_REGISTERED_ERROR_MESSAGE =
 	'Erro: esta equipe do torneio já está registrada na sessão atual. Selecione outra equipe.';
 
 /**
+ * Comprimento mínimo de senha para participantes e para administradores/operadores.
+ */
+export const PARTICIPANT_MIN_PASSWD_LEN = 4;
+export const ADMIN_MIN_PASSWD_LEN = 12;
+
+/**
  * Limiar de semelhança vocabular (75% ou mais das palavras de outro nome de participação).
  */
 export const ORIGINALITY_WORD_SIMILARITY_THRESHOLD = 0.75;
@@ -580,5 +586,48 @@ export function validateParticipantRegistration({
 		resolvedTeam: null,
 		similarityRatio: originality.similarityRatio,
 		nameLocked: isParticipantNameLocked(sessionStatus)
+	};
+}
+
+/**
+ * Valida os dados de cadastro/autenticação do usuário administrador/operador do bingo
+ * (mesmo padrão dos participantes, exigindo senha com comprimento mínimo de 12 caracteres).
+ *
+ * @param {object} [params]
+ * @param {string} [params.adminName]
+ * @param {string} [params.passwd]
+ * @returns {{
+ *   valid: boolean,
+ *   field: 'adminName' | 'passwd' | null,
+ *   error: string | null,
+ *   resolvedName: string | null
+ * }}
+ */
+export function validateAdminRegistration({ adminName = '', passwd = '' } = {}) {
+	const cleanName = typeof adminName === 'string' ? adminName.trim() : '';
+	if (!cleanName || extractNormalizedWords(cleanName).length === 0) {
+		return {
+			valid: false,
+			field: 'adminName',
+			error: 'Informe um nome válido de administrador/operador.',
+			resolvedName: null
+		};
+	}
+
+	const cleanPasswd = typeof passwd === 'string' ? passwd.trim() : '';
+	if (cleanPasswd.length < ADMIN_MIN_PASSWD_LEN) {
+		return {
+			valid: false,
+			field: 'passwd',
+			error: `A senha do administrador/operador deve conter pelo menos ${ADMIN_MIN_PASSWD_LEN} caracteres.`,
+			resolvedName: null
+		};
+	}
+
+	return {
+		valid: true,
+		field: null,
+		error: null,
+		resolvedName: cleanName
 	};
 }

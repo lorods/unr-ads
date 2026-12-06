@@ -246,3 +246,116 @@ export function verifyParticipantAuthToken(token) {
 		return { valid: false, payload: null };
 	}
 }
+
+/**
+ * Deriva um `adminId` determinístico e seguro para documentos de administrador/operador.
+ *
+ * @param {object} params
+ * @param {string} params.adminName
+ * @returns {string}
+ */
+export function deriveAdminId({ adminName }) {
+	const slug = normalizeTextToken(adminName)
+		.replace(/[^a-z0-9]+/g, '_')
+		.replace(/^_+|_+$/g, '')
+		.slice(0, 24);
+	const hmacShort = computeParticipantNameHmac(`admin:${adminName}`).slice(0, 8);
+	return `adm_${slug || 'operador'}_${hmacShort}`;
+}
+
+/**
+ * Cria o pacote de credenciais criptografadas de administrador/operador (nome e senha
+ * criptografados com AES-256-GCM + hash scrypt + HMAC) seguindo o mesmo padrão dos participantes.
+ *
+ * @param {object} params
+ * @param {string} params.adminName
+ * @param {string} params.passwd
+ */
+export function createEncryptedAdminCredentials({ adminName, passwd }) {
+	const cleanName = String(adminName ?? '').trim();
+	const cleanPasswd = String(passwd ?? '').trim();
+	const { hashHex, saltHex } = hassPasswd(cleanPasswd);
+
+	return {
+		version: 1,
+		role: 'admin',
+		nameHmac: computeParticipantNameHmac(`admin:${cleanName}`),
+		encryptedName: encryptBackendValue(cleanName),
+		encryptedPasswd: encryptBackendValue(cleanPasswd),
+		passwdHash: hashHex,
+		passwdSalt: saltHex,
+		createdAtIso: new Date().toISOString()
+	};
+}
+
+/**
+ * Valida a senha informada pelo administrador/operador contra o pacote `credentials` armazenado.
+ *
+ * @param {string} passwd
+ * @param {object | null | undefined} credentials
+ * @returns {boolean}
+ */
+export function verifyEncryptedAdminCredentials(passwd, credentials) {
+	if (!credentials || typeof credentials !== 'object') return false;
+	if (credentials.role && credentials.role !== 'admin') return false;
+	return verifyPasswd(passwd, credentials.passwdHash, credentials.passwdSalt);
+}
+
+/**
+ * Emite um token de sessão assinado via HMAC-SHA256 com separação de domínio (`admin.`)
+ * para autenticar operações administrativas do torneio.
+ *
+ * @param {object} payload
+ * @param {string} payload.adminId
+ * @param {string} payload.adminName
+ * @returns {string}
+ */
+export function issueAdminAuthToken({ adminId, adminName }) {
+	const data = {
+		role: 'admin',
+		adminId,
+		adminName,
+		iat: Date.now()
+	};
+	const encoded = Buffer.from(JSON.stringify(data), 'utf8').toString('base64url');
+	const signature = createHmac('sha256', getMasterKey())
+		.update(`admin.${encoded}`)
+		.digest('base64url');
+	return `${encoded}.${signature}`;
+}
+
+/**
+ * Verifica a assinatura e o escopo (`role === 'admin'`) de um token emitido por `issueAdminAuthToken`.
+ *
+ * @param {string} token
+ * @returns {{ valid: boolean, payload: object | null }}
+ */
+export function verifyAdminAuthToken(token) {
+	if (!token || typeof token !== 'string' || !token.includes('.')) {
+		return { valid: false, payload: null };
+	}
+
+	const [encoded, signature] = token.split('.');
+	if (!encoded || !signature) {
+		return { valid: false, payload: null };
+	}
+
+	try {
+		const expectedSig = createHmac('sha256', getMasterKey())
+			.update(`admin.${encoded}`)
+			.digest('base64url');
+		const sigBuf = Buffer.from(signature, 'utf8');
+		const expBuf = Buffer.from(expectedSig, 'utf8');
+		if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+			return { valid: false, payload: null };
+		}
+
+		const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+		if (payload?.role !== 'admin' || !payload?.adminId) {
+			return { valid: false, payload: null };
+		}
+		return { valid: true, payload };
+	} catch {
+		return { valid: false, payload: null };
+	}
+}

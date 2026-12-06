@@ -8,6 +8,7 @@
 		validateCardSelection
 	} from '$lib/db/cardingSeed.js';
 	import {
+		ADMIN_MIN_PASSWD_LEN,
 		CARD_STATE,
 		DEFAULT_SESSION_ID,
 		LOG_OPERATION_LABELS,
@@ -15,13 +16,26 @@
 		PARTICIPANT_TYPE,
 		REGISTERED_TOURNAMENT_TEAMS,
 		SESSION_STATUS,
-		createBingoDatabase
+		createBingoDatabase,
+		validateAdminRegistration
 	} from '$lib/db/bingoDatabase.js';
 	import {isFirebaseConfigured} from '$lib/firebase/client.js';
+
+	const ADMIN_AUTH_STORAGE_KEY = 'mousetrapbingo_admin_auth';
 
 	let sessionId = $state(DEFAULT_SESSION_ID);
 	let thresholdDistanceMeters = $state(1550);
 	let forceLocalMode = $state(!isFirebaseConfigured);
+
+	// Estado de autenticação do administrador/operador (padrão AES-256-GCM + scrypt, senha >= 12 caracteres)
+	let connectedAdmin = $state(null); // { adminId, adminName, role: 'admin', authToken, credentials }
+	let knownAdminOperators = $state([]);
+	let showAdminIdentityDialog = $state(false);
+	let adminDialogMode = $state('register'); // 'register' | 'reaccess'
+	let adminNameInput = $state('');
+	let adminPasswdInput = $state('');
+	let adminDialogServerError = $state('');
+	let adminDialogSubmitting = $state(false);
 
 	let snapshot = $state({
 		initialized: false,
@@ -72,6 +86,213 @@
 		feedbackType = type;
 	}
 
+	let isAdminAuthenticated = $derived(
+		Boolean(connectedAdmin?.adminId && connectedAdmin?.authToken)
+	);
+
+	let adminPasswdTrimmedLen = $derived(adminPasswdInput.trim().length);
+
+	let clientAdminValidation = $derived(
+		validateAdminRegistration({
+			adminName: adminNameInput,
+			passwd: adminPasswdInput
+		})
+	);
+
+	function restoreConnectedAdmin() {
+		if (typeof window === 'undefined' || !window.localStorage) return;
+		try {
+			const raw = window.localStorage.getItem(ADMIN_AUTH_STORAGE_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (parsed?.adminId && parsed?.authToken) {
+					connectedAdmin = parsed;
+					adminNameInput = parsed.adminName ?? '';
+					return;
+				}
+			}
+		} catch {
+			// Ignora falha de leitura de localStorage
+		}
+		connectedAdmin = null;
+	}
+
+	function persistConnectedAdmin(adminObj) {
+		connectedAdmin = adminObj;
+		if (typeof window === 'undefined' || !window.localStorage) return;
+		try {
+			if (!adminObj) {
+				window.localStorage.removeItem(ADMIN_AUTH_STORAGE_KEY);
+			} else {
+				window.localStorage.setItem(ADMIN_AUTH_STORAGE_KEY, JSON.stringify(adminObj));
+			}
+		} catch {
+			// Ignora falha de escrita em localStorage
+		}
+	}
+
+	async function refreshKnownAdminOperators() {
+		if (!dbInstance) return;
+		try {
+			knownAdminOperators = await dbInstance.listAdminOperators();
+		} catch {
+			// Ignora erro de listagem local/remota
+		}
+	}
+
+	async function verifyStoredAdminSession() {
+		if (!connectedAdmin?.adminId || !connectedAdmin?.authToken) return false;
+		try {
+			const res = await fetch('/api/bingo/admin', {
+				method: 'POST',
+				headers: {'Content-Type': 'application/json'},
+				body: JSON.stringify({
+					action: 'verify',
+					adminId: connectedAdmin.adminId,
+					authToken: connectedAdmin.authToken
+				})
+			});
+			const data = await res.json();
+			if (!res.ok || !data?.valid) {
+				persistConnectedAdmin(null);
+				showFeedback(
+					'Sessão administrativa expirada ou inválida. Autentique-se novamente para operar o torneio.',
+					'info'
+				);
+				return false;
+			}
+			return true;
+		} catch {
+			return Boolean(connectedAdmin?.adminId && connectedAdmin?.authToken);
+		}
+	}
+
+	function openAdminIdentityModal(mode = 'register') {
+		adminDialogMode = mode;
+		adminDialogServerError = '';
+		adminPasswdInput = '';
+		if (connectedAdmin?.adminName && !adminNameInput.trim()) {
+			adminNameInput = connectedAdmin.adminName;
+		}
+		showAdminIdentityDialog = true;
+	}
+
+	async function ensureAdminAuthorized(actionDesc = 'realizar esta operação administrativa') {
+		if (!isAdminAuthenticated) {
+			openAdminIdentityModal('register');
+			showFeedback(
+				`Autenticação obrigatória: identifique-se como administrador/operador (senha mínima de ${ADMIN_MIN_PASSWD_LEN} caracteres) para ${actionDesc}.`,
+				'error'
+			);
+			return false;
+		}
+		const valid = await verifyStoredAdminSession();
+		if (!valid) {
+			openAdminIdentityModal('reaccess');
+			return false;
+		}
+		return true;
+	}
+
+	async function handleSubmitAdminIdentityDialog(event) {
+		event?.preventDefault();
+		if (!dbInstance) return;
+
+		adminDialogServerError = '';
+		const cleanName = adminNameInput.trim();
+		const cleanPasswd = adminPasswdInput.trim();
+
+		if (!cleanName) {
+			adminDialogServerError = 'Informe um nome válido de administrador/operador.';
+			return;
+		}
+
+		if (cleanPasswd.length < ADMIN_MIN_PASSWD_LEN) {
+			adminDialogServerError = `A senha do administrador/operador deve conter pelo menos ${ADMIN_MIN_PASSWD_LEN} caracteres.`;
+			return;
+		}
+
+		if (adminDialogMode === 'register' && !clientAdminValidation.valid) {
+			adminDialogServerError =
+				clientAdminValidation.error ??
+				`A senha do administrador/operador deve conter pelo menos ${ADMIN_MIN_PASSWD_LEN} caracteres.`;
+			return;
+		}
+
+		adminDialogSubmitting = true;
+		try {
+			await refreshKnownAdminOperators();
+			const existingMatch =
+				knownAdminOperators.find(
+					(adm) =>
+						adm?.adminName &&
+						adm.adminName.trim().toLowerCase() === cleanName.toLowerCase()
+				) ?? null;
+
+			const response = await fetch('/api/bingo/admin', {
+				method: 'POST',
+				headers: {'Content-Type': 'application/json'},
+				body: JSON.stringify({
+					action: adminDialogMode === 'reaccess' ? 'reaccess' : 'register',
+					adminId: existingMatch?.adminId ?? null,
+					adminName: cleanName,
+					passwd: cleanPasswd,
+					existingAdmins: knownAdminOperators,
+					storedCredentials:
+						existingMatch?.credentials ??
+						(connectedAdmin?.adminName?.trim().toLowerCase() === cleanName.toLowerCase()
+							? connectedAdmin.credentials
+							: null)
+				})
+			});
+
+			const payload = await response.json();
+			if (!response.ok || !payload?.ok) {
+				adminDialogServerError =
+					payload?.error || 'Falha ao autenticar administrador/operador.';
+				return;
+			}
+
+			await dbInstance.upsertAdminOperator({
+				adminId: payload.adminId,
+				adminName: payload.adminName,
+				credentials: payload.credentials ?? existingMatch?.credentials ?? null
+			});
+			await refreshKnownAdminOperators();
+
+			persistConnectedAdmin({
+				adminId: payload.adminId,
+				adminName: payload.adminName,
+				role: 'admin',
+				authToken: payload.authToken,
+				credentials: payload.credentials ?? existingMatch?.credentials ?? null
+			});
+
+			showAdminIdentityDialog = false;
+			adminPasswdInput = '';
+			showFeedback(
+				adminDialogMode === 'reaccess'
+					? `Operador '${payload.adminName}' reacessado com sucesso via autenticação criptografada!`
+					: `Administrador/operador '${payload.adminName}' autenticado e criptografado no backend com sucesso!`,
+				'success'
+			);
+		} catch (err) {
+			adminDialogServerError =
+				err?.message || 'Falha ao comunicar com o servidor de autenticação administrativa.';
+		} finally {
+			adminDialogSubmitting = false;
+		}
+	}
+
+	function handleDisconnectAdmin() {
+		persistConnectedAdmin(null);
+		adminPasswdInput = '';
+		showFeedback(
+			'Sessão de administrador/operador encerrada localmente. Use "Reacessar Painel com Senha" quando quiser operar novamente.',
+			'info'
+		);
+	}
+
 	function connectDatabase() {
 		if (unsubscribeSnapshot) {
 			unsubscribeSnapshot();
@@ -111,7 +332,10 @@
 	}
 
 	onMount(() => {
+		restoreConnectedAdmin();
 		connectDatabase();
+		refreshKnownAdminOperators();
+		verifyStoredAdminSession();
 		return () => {
 			if (unsubscribeSnapshot) unsubscribeSnapshot();
 		};
@@ -119,6 +343,7 @@
 
 	async function handleInitDb(overwrite = false, initialStatus = SESSION_STATUS.LOBBY) {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('inicializar ou sobrescrever o banco da sessão'))) return;
 		busyAction = overwrite ? 'reinit_db' : initialStatus === SESSION_STATUS.CREATED ? 'create_session' : 'init_db';
 		try {
 			const res = await dbInstance.init({
@@ -148,6 +373,7 @@
 
 	async function handleStartSession() {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('iniciar a sessão do torneio'))) return;
 		busyAction = 'start_session';
 		try {
 			if (!snapshot.initialized) {
@@ -170,6 +396,7 @@
 
 	async function handleFinishSession() {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('encerrar a sessão do torneio'))) return;
 		busyAction = 'finish_session';
 		try {
 			const res = await dbInstance.finishSession();
@@ -186,6 +413,7 @@
 
 	async function handleReturnToLobby() {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('retornar a sessão ao lobby'))) return;
 		busyAction = 'lobby_session';
 		try {
 			const res = await dbInstance.updateSessionStatus(SESSION_STATUS.LOBBY, {
@@ -201,6 +429,7 @@
 
 	async function handleRecordEvent(cardId) {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized(`registrar a ocorrência #${cardId}`))) return;
 		busyAction = `event_${cardId}`;
 		try {
 			if (!snapshot.initialized) {
@@ -223,6 +452,10 @@
 	}
 
 	function toggleCardForPlayer(cardId) {
+		if (!isAdminAuthenticated) {
+			openAdminIdentityModal('register');
+			return;
+		}
 		const currentSet = new Set(selectedCardIdsForPlayer);
 		if (currentSet.has(cardId)) {
 			currentSet.delete(cardId);
@@ -240,12 +473,17 @@
 	}
 
 	function randomizePlayerCards() {
+		if (!isAdminAuthenticated) {
+			openAdminIdentityModal('register');
+			return;
+		}
 		selectedCardIdsForPlayer = generateValidCardSelection(PLAYER_BOARD_SIZE, snapshot.cards);
 	}
 
 	async function handleInitPlayer(event) {
 		event?.preventDefault();
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('inicializar jogador e cartela'))) return;
 
 		const cleanId = newPlayerId.trim();
 		const cleanName = newPlayerName.trim();
@@ -287,6 +525,7 @@
 
 	async function handleSeedDemoPlayers() {
 		if (!dbInstance) return;
+		if (!(await ensureAdminAuthorized('gerar equipes de demonstração'))) return;
 		busyAction = 'seed_demo_players';
 		try {
 			if (!snapshot.initialized) {
@@ -342,8 +581,9 @@
 		return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}.${mmm}`;
 	}
 
-	function exportLogsAsJson() {
+	async function exportLogsAsJson() {
 		if (typeof window === 'undefined') return;
+		if (!(await ensureAdminAuthorized('exportar os logs de auditoria'))) return;
 		const payload = JSON.stringify(snapshot.logs, null, 2);
 		const blob = new Blob([payload], {type: 'application/json'});
 		const url = URL.createObjectURL(blob);
@@ -469,6 +709,85 @@
 		</div>
 	</header>
 
+	<!-- BARRA DE IDENTIDADE E AUTENTICAÇÃO DO ADMINISTRADOR / OPERADOR -->
+	<nav class="admin-auth-bar" aria-label="Autenticação do Administrador e Operador">
+		<div class="admin-auth-info">
+			{#if isAdminAuthenticated && connectedAdmin}
+				<div class="connected-admin-badge">
+					<span class="admin-role-tag">🛡️ OPERADOR AUTENTICADO</span>
+					<strong>{connectedAdmin.adminName}</strong>
+					<code class="admin-id-pill">{connectedAdmin.adminId}</code>
+				</div>
+			{:else}
+				<span class="unauth-warning-pill">
+					🔒 Modo somente leitura — autentique-se com senha de no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres para operar
+				</span>
+			{/if}
+		</div>
+
+		<div class="admin-auth-actions">
+			{#if isAdminAuthenticated}
+				<button
+					type="button"
+					class="btn btn-sm btn-outline"
+					onclick={() => openAdminIdentityModal('reaccess')}
+				>
+					🔑 Trocar / Reacessar Operador
+				</button>
+				<button type="button" class="btn btn-sm btn-danger-outline" onclick={handleDisconnectAdmin}>
+					Sair
+				</button>
+			{:else}
+				<button
+					type="button"
+					class="btn btn-sm btn-primary"
+					onclick={() => openAdminIdentityModal('register')}
+				>
+					🔐 Cadastrar / Autenticar Operador
+				</button>
+				<button
+					type="button"
+					class="btn btn-sm btn-secondary"
+					onclick={() => openAdminIdentityModal('reaccess')}
+				>
+					🔄 Reacessar Painel com Senha
+				</button>
+			{/if}
+		</div>
+	</nav>
+
+	{#if !isAdminAuthenticated}
+		<section class="card-panel admin-auth-prompt-card" aria-labelledby="heading-admin-auth-prompt">
+			<div>
+				<h2 id="heading-admin-auth-prompt">
+					🔐 Identifique-se como Administrador / Operador do Bingo
+				</h2>
+				<p class="panel-desc">
+					Todas as operações de controle de sessão, registro de ocorrências e inicialização de
+					jogadores exigem autenticação criptografada no backend (<code>AES-256-GCM</code> +
+					<code>scrypt</code> + token <code>HMAC-SHA256</code>) com senha mínima de
+					<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>.
+				</p>
+			</div>
+			<div class="admin-auth-prompt-buttons">
+				<button
+					type="button"
+					class="btn btn-primary"
+					onclick={() => openAdminIdentityModal('register')}
+				>
+					➕ Cadastrar / Autenticar Operador
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary"
+					onclick={() => openAdminIdentityModal('reaccess')}
+				>
+					🔑 Já sou Operador — Reacessar com Senha
+				</button>
+			</div>
+		</section>
+	{/if}
+
 	{#if feedbackMessage}
 	<div class="alert alert-{feedbackType}" role="status">
 		<span>{feedbackMessage}</span>
@@ -524,13 +843,13 @@
 					<span>LOBBY</span>
 				</div>
 				<div class="actions-segment-buttons">
-					<button type="button" class="btn btn-outline" disabled={busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
 						handleInitDb(true, SESSION_STATUS.CREATED)}
 						>
 						◌ Criar Sessão em Espera (Pré-Lobby)
 					</button>
 
-					<button type="button" class="btn btn-secondary" disabled={busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-secondary" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
 						handleInitDb(false, SESSION_STATUS.LOBBY)}
 						>
 						🗄️ Inicializar DB & Ativar Lobby (LOBBY)
@@ -543,12 +862,12 @@
 					<span>PARTIDA</span>
 				</div>
 				<div class="actions-segment-buttons">
-					<button type="button" class="btn btn-start" disabled={busyAction !=='' ||
+					<button type="button" class="btn btn-start" disabled={!isAdminAuthenticated || busyAction !=='' ||
 						snapshot.session?.status===SESSION_STATUS.LIVE} onclick={handleStartSession}>
 						▶ Iniciar Torneio Manualmente (LIVE)
 					</button>
 
-					<button type="button" class="btn btn-finish" disabled={busyAction !=='' || !snapshot.initialized ||
+					<button type="button" class="btn btn-finish" disabled={!isAdminAuthenticated || busyAction !=='' || !snapshot.initialized ||
 						snapshot.session?.status===SESSION_STATUS.FINISHED} onclick={handleFinishSession}>
 						⏹ Encerrar Torneio Manualmente (FINISHED)
 					</button>
@@ -560,12 +879,12 @@
 					<span>AH SH1T, HERE WE GO AGAIN</span>
 				</div>
 				<div class="actions-segment-buttons">
-					<button type="button" class="btn btn-outline" disabled={busyAction !=='' || !snapshot.initialized ||
+					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' || !snapshot.initialized ||
 						snapshot.session?.status===SESSION_STATUS.LOBBY} onclick={handleReturnToLobby}>
 						↺ Retornar ao Lobby
 					</button>
 
-					<button type="button" class="btn btn-danger-outline" disabled={busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-danger-outline" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
 						handleInitDb(true)}
 						>
 						♻️ Reinicializar DB (Sobrescrever)
@@ -624,7 +943,7 @@
 					<input type="checkbox" bind:checked={autoScrollLog} />
 					<span>Auto-scroll</span>
 				</label>
-				<button type="button" class="btn btn-sm btn-outline" disabled={snapshot.logs.length===0}
+				<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated || snapshot.logs.length===0}
 					onclick={exportLogsAsJson}>
 					⬇ Exportar JSON ({snapshot.logs.length})
 				</button>
@@ -741,7 +1060,7 @@
 						{/if}
 
 						<button type="button" class="btn btn-sm {isOccurred ? 'btn-outline' : 'btn-primary'}"
-							disabled={busyAction !=='' } onclick={()=> handleRecordEvent(card.id)}
+							disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=> handleRecordEvent(card.id)}
 							>
 							{#if isOccurred}
 							Re-sincronizar Ocorrência #{card.id}
@@ -769,7 +1088,7 @@
 						</p>
 					</div>
 
-					<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' }
+					<button type="button" class="btn btn-sm btn-secondary" disabled={!isAdminAuthenticated || busyAction !=='' }
 						onclick={handleSeedDemoPlayers}>
 						+ Gerar 3 Equipes de Teste
 					</button>
@@ -866,11 +1185,11 @@
 					<div class="form-row">
 						<label>
 							<span>ID do Jogador (<code>playerId</code>)</span>
-							<input type="text" bind:value={newPlayerId} required placeholder="equipe_01" />
+							<input type="text" bind:value={newPlayerId} disabled={!isAdminAuthenticated} required placeholder="equipe_01" />
 						</label>
 						<label>
 							<span>Nome da Equipe / Jogador</span>
-							<input type="text" bind:value={newPlayerName} required
+							<input type="text" bind:value={newPlayerName} disabled={!isAdminAuthenticated} required
 								placeholder="Equipe Ratoeira Turbo" />
 						</label>
 					</div>
@@ -880,7 +1199,7 @@
 							Cartas selecionadas para a cartela:
 							<strong>{selectedCardIdsForPlayer.length} / {PLAYER_BOARD_SIZE}</strong>
 						</span>
-						<button type="button" class="btn btn-sm btn-outline" onclick={randomizePlayerCards}>
+						<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated} onclick={randomizePlayerCards}>
 							🎲 Sortear 10 Cartas Válidas
 						</button>
 					</div>
@@ -895,7 +1214,7 @@
 					<div class="mini-cards-grid">
 						{#each snapshot.cards as card (card.id)}
 						{@const isSelected = selectedCardIdsForPlayer.includes(card.id)}
-						<button type="button" class="mini-card-btn {isSelected ? 'selected' : ''}" onclick={()=>
+						<button type="button" class="mini-card-btn {isSelected ? 'selected' : ''}" disabled={!isAdminAuthenticated} onclick={()=>
 							toggleCardForPlayer(card.id)}
 							title={card.guireptext}
 							>
@@ -905,7 +1224,7 @@
 						{/each}
 					</div>
 
-					<button type="submit" class="btn btn-primary btn-full" disabled={busyAction !=='' ||
+					<button type="submit" class="btn btn-primary btn-full" disabled={!isAdminAuthenticated || busyAction !=='' ||
 						selectedCardIdsForPlayer.length !==PLAYER_BOARD_SIZE || !playerSelectionValidation.valid}>
 						➕ Inicializar Jogador e Cartela no Banco
 					</button>
@@ -913,6 +1232,150 @@
 			</section>
 		</div>
 	</div>
+
+	<!-- DIÁLOGO MODAL DE AUTENTICAÇÃO DE ADMINISTRADOR / OPERADOR (SENHA >= 12 CARACTERES) -->
+	{#if showAdminIdentityDialog}
+		<div class="modal-backdrop" role="presentation">
+			<div
+				class="identity-dialog"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="dialog-admin-identity-title"
+			>
+				<div class="dialog-header">
+					<div>
+						<h2 id="dialog-admin-identity-title">
+							{adminDialogMode === 'reaccess'
+								? '🔑 Reacessar Painel de Administração / Operação'
+								: '🔐 Identificação de Administrador / Operador do Bingo'}
+						</h2>
+						<p class="dialog-subtitle">
+							Nome de operador e senha criptografados no backend (<code>AES-256-GCM</code> +
+							<code>scrypt</code> + token <code>HMAC-SHA256</code>).
+						</p>
+					</div>
+					<button
+						type="button"
+						class="dialog-close"
+						aria-label="Fechar diálogo"
+						onclick={() => (showAdminIdentityDialog = false)}
+					>
+						✕
+					</button>
+				</div>
+
+				<div class="dialog-mode-tabs">
+					<button
+						type="button"
+						class="mode-tab {adminDialogMode === 'register' ? 'active' : ''}"
+						onclick={() => {
+							adminDialogMode = 'register';
+							adminDialogServerError = '';
+						}}
+					>
+						➕ Cadastrar / Autenticar Operador
+					</button>
+					<button
+						type="button"
+						class="mode-tab {adminDialogMode === 'reaccess' ? 'active' : ''}"
+						onclick={() => {
+							adminDialogMode = 'reaccess';
+							adminDialogServerError = '';
+						}}
+					>
+						🔄 Reacessar Operador Existente
+					</button>
+				</div>
+
+				<div class="admin-security-note" role="note">
+					<strong>🛡️ Credencial Operacional Criptografada</strong>
+					<p>
+						Segue o mesmo padrão criptográfico aplicado aos participantes do bingo, exigindo
+						<strong>no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres</strong> na senha secreta do
+						administrador/operador.
+					</p>
+				</div>
+
+				<form class="dialog-form" onsubmit={handleSubmitAdminIdentityDialog}>
+					<div class="field-group">
+						<label for="admin-operator-name">
+							Nome do Administrador / Operador:
+						</label>
+						<input
+							id="admin-operator-name"
+							type="text"
+							bind:value={adminNameInput}
+							oninput={() => (adminDialogServerError = '')}
+							placeholder="Ex.: Operador Chefe Mousetrap"
+							required
+						/>
+					</div>
+
+					<div class="field-group">
+						<label for="admin-operator-passwd">
+							Senha secreta (mínimo {ADMIN_MIN_PASSWD_LEN} caracteres — criptografada no backend):
+						</label>
+						<input
+							id="admin-operator-passwd"
+							type="password"
+							bind:value={adminPasswdInput}
+							oninput={() => (adminDialogServerError = '')}
+							placeholder="Digite uma senha com pelo menos 12 caracteres"
+							required
+							minlength={ADMIN_MIN_PASSWD_LEN}
+						/>
+
+						{#if adminPasswdTrimmedLen > 0 && adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN}
+							<label for="admin-operator-passwd" class="passwd-error-label" role="alert">
+								Erro: a senha do administrador/operador deve conter pelo menos {ADMIN_MIN_PASSWD_LEN}
+								caracteres ({adminPasswdTrimmedLen}/{ADMIN_MIN_PASSWD_LEN}).
+							</label>
+						{:else if adminPasswdTrimmedLen >= ADMIN_MIN_PASSWD_LEN}
+							<label for="admin-operator-passwd" class="passwd-ok-label">
+								✓ Comprimento mínimo de {ADMIN_MIN_PASSWD_LEN} caracteres atendido ({adminPasswdTrimmedLen}
+								caracteres).
+							</label>
+						{:else}
+							<small class="field-hint">
+								Guarde sua senha: ela protege o acesso às operações administrativas em todas as sessões do bingo.
+							</small>
+						{/if}
+					</div>
+
+					{#if adminDialogServerError}
+						<div class="dialog-error-box" role="alert">
+							{adminDialogServerError}
+						</div>
+					{/if}
+
+					<div class="dialog-actions">
+						<button
+							type="button"
+							class="btn btn-outline"
+							onclick={() => (showAdminIdentityDialog = false)}
+						>
+							Cancelar
+						</button>
+						<button
+							type="submit"
+							class="btn btn-primary"
+							disabled={adminDialogSubmitting ||
+								adminNameInput.trim().length === 0 ||
+								adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN}
+						>
+							{#if adminDialogSubmitting}
+								Processando Criptografia no Backend...
+							{:else if adminDialogMode === 'reaccess'}
+								🔑 Autenticar e Reacessar Painel
+							{:else}
+								🔐 Confirmar e Criptografar Operador
+							{/if}
+						</button>
+					</div>
+				</form>
+			</div>
+		</div>
+	{/if}
 </div>
 
 <style>
@@ -1911,5 +2374,230 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	/* BARRA E MODAL DE AUTENTICAÇÃO DO ADMINISTRADOR / OPERADOR */
+	.admin-auth-bar {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.85rem;
+		background: #1e293b;
+		border: 1px solid #334155;
+		border-radius: 12px;
+		padding: 0.75rem 1.25rem;
+	}
+
+	.admin-auth-info,
+	.admin-auth-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+
+	.connected-admin-badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.55rem;
+		background: #0f172a;
+		border: 1px solid #f59e0b;
+		padding: 0.35rem 0.8rem;
+		border-radius: 8px;
+		font-size: 0.84rem;
+	}
+
+	.admin-role-tag {
+		font-size: 0.72rem;
+		font-weight: 800;
+		color: #fbbf24;
+		letter-spacing: 0.04em;
+	}
+
+	.admin-id-pill {
+		font-size: 0.75rem;
+		color: #94a3b8;
+	}
+
+	.unauth-warning-pill {
+		font-size: 0.83rem;
+		font-weight: 600;
+		color: #fde68a;
+		background: rgba(245, 158, 11, 0.14);
+		border: 1px solid rgba(245, 158, 11, 0.4);
+		padding: 0.38rem 0.8rem;
+		border-radius: 8px;
+	}
+
+	.admin-auth-prompt-card {
+		border-color: #f59e0b;
+		background: linear-gradient(135deg, rgba(120, 53, 15, 0.28), #1e293b);
+		flex-direction: row;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+	}
+
+	.admin-auth-prompt-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+	}
+
+	.modal-backdrop {
+		position: fixed;
+		inset: 0;
+		background: rgba(9, 13, 22, 0.82);
+		backdrop-filter: blur(4px);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1rem;
+		z-index: 1500;
+	}
+
+	.identity-dialog {
+		background: #1e293b;
+		border: 1px solid #475569;
+		border-radius: 14px;
+		max-width: 580px;
+		width: 100%;
+		padding: 1.5rem;
+		display: flex;
+		flex-direction: column;
+		gap: 1.1rem;
+		box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+	}
+
+	.dialog-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 1rem;
+	}
+
+	.dialog-header h2 {
+		margin: 0;
+		font-size: 1.15rem;
+	}
+
+	.dialog-subtitle {
+		margin: 0.2rem 0 0;
+		font-size: 0.82rem;
+		color: #94a3b8;
+	}
+
+	.dialog-close {
+		background: transparent;
+		border: none;
+		color: #94a3b8;
+		font-size: 1.2rem;
+		cursor: pointer;
+	}
+
+	.dialog-mode-tabs {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.5rem;
+	}
+
+	.mode-tab {
+		background: #0f172a;
+		border: 1px solid #334155;
+		color: #cbd5e1;
+		padding: 0.55rem;
+		border-radius: 8px;
+		font-weight: 600;
+		font-size: 0.83rem;
+		cursor: pointer;
+	}
+
+	.mode-tab.active {
+		background: #2563eb;
+		border-color: #60a5fa;
+		color: #ffffff;
+	}
+
+	.admin-security-note {
+		background: rgba(245, 158, 11, 0.12);
+		border: 1px solid rgba(245, 158, 11, 0.45);
+		border-radius: 10px;
+		padding: 0.85rem 1rem;
+		font-size: 0.82rem;
+		color: #fef3c7;
+	}
+
+	.admin-security-note p {
+		margin: 0.3rem 0 0;
+		line-height: 1.45;
+	}
+
+	.dialog-form {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+
+	.field-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.field-group label {
+		font-size: 0.83rem;
+		font-weight: 600;
+		color: #e2e8f0;
+	}
+
+	.field-group input[type='text'],
+	.field-group input[type='password'] {
+		background: #0f172a;
+		border: 1px solid #475569;
+		color: #f8fafc;
+		padding: 0.55rem 0.75rem;
+		border-radius: 8px;
+		font-size: 0.9rem;
+	}
+
+	.field-hint {
+		font-size: 0.76rem;
+		color: #94a3b8;
+	}
+
+	.passwd-error-label {
+		display: block;
+		margin-top: 0.2rem;
+		font-size: 0.8rem !important;
+		font-weight: 700 !important;
+		color: #f87171 !important;
+		background: rgba(239, 68, 68, 0.14);
+		border: 1px solid rgba(239, 68, 68, 0.45);
+		padding: 0.4rem 0.65rem;
+		border-radius: 6px;
+	}
+
+	.passwd-ok-label {
+		display: block;
+		margin-top: 0.2rem;
+		font-size: 0.78rem !important;
+		color: #4ade80 !important;
+	}
+
+	.dialog-error-box {
+		background: rgba(239, 68, 68, 0.18);
+		border: 1px solid #ef4444;
+		color: #fecaca;
+		padding: 0.65rem 0.85rem;
+		border-radius: 8px;
+		font-size: 0.83rem;
+	}
+
+	.dialog-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.65rem;
+		margin-top: 0.25rem;
 	}
 </style>

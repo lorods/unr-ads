@@ -20,6 +20,7 @@ import {
 	validateCardSelection
 } from './cardingSeed.js';
 import {
+	ADMIN_MIN_PASSWD_LEN,
 	ORIGINALITY_ERROR_MESSAGE,
 	PARTICIPANT_TYPE,
 	PARTICIPATION_CREDIT_DISCLAIMER,
@@ -27,12 +28,14 @@ import {
 	chkIndivEntryDiff,
 	isParticipantNameLocked,
 	isValidIndivEntryDiff,
+	validateAdminRegistration,
 	validateParticipantNameOriginality,
 	validateTournamentTeamAvailability
 } from './participantValidation.js';
 import { REGISTERED_TOURNAMENT_TEAMS } from './tournamentTeamsSeed.js';
 
 export {
+	ADMIN_MIN_PASSWD_LEN,
 	EXPECTED_NOT_IN_BOARD_COUNT,
 	ORIGINALITY_ERROR_MESSAGE,
 	PARTICIPANT_TYPE,
@@ -41,10 +44,12 @@ export {
 	REGISTERED_TOURNAMENT_TEAMS,
 	TEAM_ALREADY_REGISTERED_ERROR_MESSAGE,
 	chkIndivEntryDiff,
-	isValidIndivEntryDiff
+	isValidIndivEntryDiff,
+	validateAdminRegistration
 };
 
 export const BINGO_COLLECTION = 'bingo';
+export const ADMINS_COLLECTION = 'bingo_admins';
 export const DEFAULT_SESSION_ID = 'default';
 
 export const SUBCOLLECTIONS = Object.freeze({
@@ -132,6 +137,40 @@ export const LOG_OPERATION_LABELS = Object.freeze({
 
 const STORAGE_KEY_PREFIX = 'mousetrapbingo_state_';
 const SESSIONS_INDEX_STORAGE_KEY = 'mousetrapbingo_sessions_index';
+const ADMINS_LOCAL_STORAGE_KEY = 'mousetrapbingo_admins_registry';
+
+const localAdminsStore = new Map();
+
+function getOrLoadLocalAdminsStore() {
+	if (typeof window !== 'undefined' && window.localStorage) {
+		try {
+			const raw = window.localStorage.getItem(ADMINS_LOCAL_STORAGE_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) {
+					localAdminsStore.clear();
+					for (const [id, data] of parsed) {
+						if (id && data) localAdminsStore.set(id, data);
+					}
+				}
+			}
+		} catch {
+			// Ignora erro de leitura de localStorage
+		}
+	}
+	return localAdminsStore;
+}
+
+function persistLocalAdminsStore() {
+	if (typeof window !== 'undefined' && window.localStorage) {
+		try {
+			const serialized = JSON.stringify(Array.from(localAdminsStore.entries()));
+			window.localStorage.setItem(ADMINS_LOCAL_STORAGE_KEY, serialized);
+		} catch {
+			// Ignora erro de gravação em localStorage
+		}
+	}
+}
 
 /**
  * Armazenamento local em memória (sincronizado com localStorage no navegador)
@@ -2822,6 +2861,96 @@ export class BingoDatabase {
 			unsubScores();
 			unsubLogs();
 		};
+	}
+
+	/** Referência para a coleção global de administradores/operadores `bingo_admins` */
+	get adminsColRef() {
+		return collection(this.db, ADMINS_COLLECTION);
+	}
+
+	/**
+	 * Referência para `bingo_admins/{adminId}`
+	 * @param {string} adminId
+	 */
+	adminDocRef(adminId) {
+		return doc(this.adminsColRef, adminId);
+	}
+
+	/**
+	 * Hidrata operadores conhecidos do cliente na memória do servidor quando em modo local fallback.
+	 * @param {Array<object>} [adminsList=[]]
+	 */
+	hydrateLocalFallbackAdmins(adminsList = []) {
+		if (!this.useLocalFallback || !Array.isArray(adminsList)) return;
+		const store = getOrLoadLocalAdminsStore();
+		for (const adm of adminsList) {
+			if (!adm?.adminId) continue;
+			if (!store.has(adm.adminId)) {
+				store.set(adm.adminId, { ...adm });
+			}
+		}
+	}
+
+	/**
+	 * Lista todos os administradores/operadores cadastrados.
+	 * @returns {Promise<Array<object>>}
+	 */
+	async listAdminOperators() {
+		if (this.useLocalFallback) {
+			const store = getOrLoadLocalAdminsStore();
+			return Array.from(store.values());
+		}
+
+		const snap = await getDocs(this.adminsColRef);
+		return snap.docs.map((d) => d.data());
+	}
+
+	/**
+	 * Cadastra ou atualiza um administrador/operador com suas credenciais criptografadas.
+	 *
+	 * @param {object} params
+	 * @param {string} params.adminId
+	 * @param {string} params.adminName
+	 * @param {object} params.credentials
+	 */
+	async upsertAdminOperator({ adminId, adminName, credentials }) {
+		const cleanId = String(adminId ?? '').trim();
+		const cleanName = String(adminName ?? '').trim();
+		if (!cleanId || !cleanName) {
+			throw new Error('Identificação de administrador/operador inválida.');
+		}
+
+		if (this.useLocalFallback) {
+			const store = getOrLoadLocalAdminsStore();
+			const existing = store.get(cleanId);
+			const nowIso = new Date().toISOString();
+			const payload = {
+				adminId: cleanId,
+				adminName: cleanName,
+				role: 'admin',
+				credentials: credentials ?? existing?.credentials ?? null,
+				createdAt: existing?.createdAt ?? nowIso,
+				updatedAt: nowIso
+			};
+			store.set(cleanId, payload);
+			persistLocalAdminsStore();
+			return payload;
+		}
+
+		const existingSnap = await getDoc(this.adminDocRef(cleanId));
+		const timestamp = serverTimestamp();
+		const batch = writeBatch(this.db);
+		const payload = {
+			adminId: cleanId,
+			adminName: cleanName,
+			role: 'admin',
+			credentials: credentials ?? (existingSnap.exists() ? existingSnap.data()?.credentials : null),
+			...(existingSnap.exists() ? {} : { createdAt: timestamp }),
+			updatedAt: timestamp
+		};
+		batch.set(this.adminDocRef(cleanId), payload, { merge: true });
+		await batch.commit();
+		return payload;
 	}
 }
 
