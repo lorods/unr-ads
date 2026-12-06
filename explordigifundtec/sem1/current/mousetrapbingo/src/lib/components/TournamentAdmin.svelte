@@ -273,7 +273,7 @@
 			showFeedback(
 				adminDialogMode === 'reaccess'
 					? `Operador '${payload.adminName}' reacessado com sucesso via autenticação criptografada!`
-					: `Administrador/operador '${payload.adminName}' autenticado e criptografado no backend com sucesso!`,
+					: `Administrador/operador '${payload.adminName}' registrado e autenticado com sucesso e segurança!`,
 				'success'
 			);
 		} catch (err) {
@@ -288,7 +288,7 @@
 		persistConnectedAdmin(null);
 		adminPasswdInput = '';
 		showFeedback(
-			'Sessão de administrador/operador encerrada localmente. Use "Reacessar Painel com Senha" quando quiser operar novamente.',
+			'Sessão de administrador/operador encerrada localmente. Use "Reacessar painel com senha" quando quiser operar novamente.',
 			'info'
 		);
 	}
@@ -554,7 +554,7 @@
 			}
 
 			showFeedback(
-				'3 jogadores/cartelas de demonstração inicializados nas subcoleções results e scores!',
+				'3 jogadores com cartelas de demonstração inicializados nas subcoleções results e scores!',
 				'success'
 			);
 		} catch (err) {
@@ -676,18 +676,18 @@
 
 		<div class="status-cluster">
 			<a href="/" class="btn btn-sm btn-outline" style="text-decoration: none;">
-				🎯 Visão do Participante (SPA)
+				🎯 Visão do participante (SPA)
 			</a>
 			<a href="/history" class="btn btn-sm btn-outline" style="text-decoration: none;">
-				📜 Sessões Anteriores
+				📜 Sessões anteriores
 			</a>
 
 			<div class="persistence-pill {snapshot.persistenceMode === 'firestore' ? 'firestore' : 'local'}">
 				<span class="dot"></span>
 				{#if snapshot.persistenceMode === 'firestore'}
-				Firestore Conectado
+				Firestore conectado
 				{:else}
-				Modo Local (Fallback / localStorage)
+				Modo local (fallback/localStorage)
 				{/if}
 			</div>
 
@@ -709,83 +709,69 @@
 		</div>
 	</header>
 
-	<!-- BARRA DE IDENTIDADE E AUTENTICAÇÃO DO ADMINISTRADOR / OPERADOR -->
+	<!-- BARRA DE IDENTIDADE E AUTENTICAÇÃO DO ADMINISTRADOR/OPERADOR -->
 	<nav class="admin-auth-bar" aria-label="Autenticação do Administrador e Operador">
 		<div class="admin-auth-info">
 			{#if isAdminAuthenticated && connectedAdmin}
-				<div class="connected-admin-badge">
-					<span class="admin-role-tag">🛡️ OPERADOR AUTENTICADO</span>
-					<strong>{connectedAdmin.adminName}</strong>
-					<code class="admin-id-pill">{connectedAdmin.adminId}</code>
-				</div>
+			<div class="connected-admin-badge">
+				<span class="admin-role-tag">🛡️ OPERADOR AUTENTICADO</span>
+				<strong>{connectedAdmin.adminName}</strong>
+				<code class="admin-id-pill">{connectedAdmin.adminId}</code>
+			</div>
 			{:else}
-				<span class="unauth-warning-pill">
-					🔒 Modo somente leitura — autentique-se com senha de no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres para operar
-				</span>
+			<span class="unauth-warning-pill">
+				🔒 Modo somente leitura — autentique-se com senha de no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres para
+				operar
+			</span>
 			{/if}
 		</div>
 
 		<div class="admin-auth-actions">
 			{#if isAdminAuthenticated}
-				<button
-					type="button"
-					class="btn btn-sm btn-outline"
-					onclick={() => openAdminIdentityModal('reaccess')}
+			<button type="button" class="btn btn-sm btn-outline" onclick={()=> openAdminIdentityModal('reaccess')}
 				>
-					🔑 Trocar / Reacessar Operador
-				</button>
-				<button type="button" class="btn btn-sm btn-danger-outline" onclick={handleDisconnectAdmin}>
-					Sair
-				</button>
+				🔑 Trocar/reabrir operador
+			</button>
+			<button type="button" class="btn btn-sm btn-danger-outline" onclick={handleDisconnectAdmin}>
+				Sair
+			</button>
 			{:else}
-				<button
-					type="button"
-					class="btn btn-sm btn-primary"
-					onclick={() => openAdminIdentityModal('register')}
+			<button type="button" class="btn btn-sm btn-primary" onclick={()=> openAdminIdentityModal('register')}
 				>
-					🔐 Cadastrar / Autenticar Operador
-				</button>
-				<button
-					type="button"
-					class="btn btn-sm btn-secondary"
-					onclick={() => openAdminIdentityModal('reaccess')}
+				🔐 Cadastrar/autenticar operador
+			</button>
+			<button type="button" class="btn btn-sm btn-secondary" onclick={()=> openAdminIdentityModal('reaccess')}
 				>
-					🔄 Reacessar Painel com Senha
-				</button>
+				🔄 Reabrir painel com senha
+			</button>
 			{/if}
 		</div>
 	</nav>
 
 	{#if !isAdminAuthenticated}
-		<section class="card-panel admin-auth-prompt-card" aria-labelledby="heading-admin-auth-prompt">
-			<div>
-				<h2 id="heading-admin-auth-prompt">
-					🔐 Identifique-se como Administrador / Operador do Bingo
-				</h2>
-				<p class="panel-desc">
-					Todas as operações de controle de sessão, registro de ocorrências e inicialização de
-					jogadores exigem autenticação criptografada no backend (<code>AES-256-GCM</code> +
-					<code>scrypt</code> + token <code>HMAC-SHA256</code>) com senha mínima de
-					<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>.
-				</p>
-			</div>
-			<div class="admin-auth-prompt-buttons">
-				<button
-					type="button"
-					class="btn btn-primary"
-					onclick={() => openAdminIdentityModal('register')}
+	<section class="card-panel admin-auth-prompt-card" aria-labelledby="heading-admin-auth-prompt">
+		<div>
+			<h2 id="heading-admin-auth-prompt">
+				🔐 Identifique-se como administrador/operador do bingo
+			</h2>
+			<p class="panel-desc">
+				Todas as operações de controle de sessão, registro de ocorrências e inicialização de
+				jogadores exigem autenticação criptografada em armazenamento (<code>AES-256-GCM</code> +
+				<code>scrypt</code> + token <code>HMAC-SHA256</code>) com senha mínima de
+				<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>.
+			</p>
+		</div>
+		<div class="admin-auth-prompt-buttons">
+			<button type="button" class="btn btn-primary" onclick={()=> openAdminIdentityModal('register')}
 				>
-					➕ Cadastrar / Autenticar Operador
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary"
-					onclick={() => openAdminIdentityModal('reaccess')}
+				➕ Cadastrar/autenticar operador
+			</button>
+			<button type="button" class="btn btn-secondary" onclick={()=> openAdminIdentityModal('reaccess')}
 				>
-					🔑 Já sou Operador — Reacessar com Senha
-				</button>
-			</div>
-		</section>
+				🔑 Já sou operador — reabrir com senha
+			</button>
+		</div>
+	</section>
 	{/if}
 
 	{#if feedbackMessage}
@@ -812,7 +798,7 @@
 	<section class="card-panel control-panel" aria-labelledby="heading-controls">
 		<div class="panel-header">
 			<div>
-				<h2 id="heading-controls">1. Controle Manual da Sessão e Inicialização do Banco</h2>
+				<h2 id="heading-controls">1. Controle manual da sessão e inicialização do banco</h2>
 				<p class="panel-desc">
 					Inicie ou encerre o torneio manualmente e gerencie o ciclo de vida do documento
 					<code>bingo/{snapshot.sessionId}</code>.
@@ -843,16 +829,18 @@
 					<span>LOBBY</span>
 				</div>
 				<div class="actions-segment-buttons">
-					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' }
+						onclick={()=>
 						handleInitDb(true, SESSION_STATUS.CREATED)}
 						>
-						◌ Criar Sessão em Espera (Pré-Lobby)
+						◌ Criar sessão em espera (pré-lobby)
 					</button>
 
-					<button type="button" class="btn btn-secondary" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-secondary" disabled={!isAdminAuthenticated || busyAction !==''
+						} onclick={()=>
 						handleInitDb(false, SESSION_STATUS.LOBBY)}
 						>
-						🗄️ Inicializar DB & Ativar Lobby (LOBBY)
+						🗄️ Inicializar DB e ativar lobby (LOBBY)
 					</button>
 				</div>
 			</div>
@@ -864,12 +852,13 @@
 				<div class="actions-segment-buttons">
 					<button type="button" class="btn btn-start" disabled={!isAdminAuthenticated || busyAction !=='' ||
 						snapshot.session?.status===SESSION_STATUS.LIVE} onclick={handleStartSession}>
-						▶ Iniciar Torneio Manualmente (LIVE)
+						▶ Iniciar torneio manualmente (LIVE)
 					</button>
 
-					<button type="button" class="btn btn-finish" disabled={!isAdminAuthenticated || busyAction !=='' || !snapshot.initialized ||
-						snapshot.session?.status===SESSION_STATUS.FINISHED} onclick={handleFinishSession}>
-						⏹ Encerrar Torneio Manualmente (FINISHED)
+					<button type="button" class="btn btn-finish" disabled={!isAdminAuthenticated || busyAction !=='' ||
+						!snapshot.initialized || snapshot.session?.status===SESSION_STATUS.FINISHED}
+						onclick={handleFinishSession}>
+						⏹ Encerrar torneio manualmente (FINISHED)
 					</button>
 				</div>
 			</div>
@@ -879,15 +868,17 @@
 					<span>AH SH1T, HERE WE GO AGAIN</span>
 				</div>
 				<div class="actions-segment-buttons">
-					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' || !snapshot.initialized ||
-						snapshot.session?.status===SESSION_STATUS.LOBBY} onclick={handleReturnToLobby}>
-						↺ Retornar ao Lobby
+					<button type="button" class="btn btn-outline" disabled={!isAdminAuthenticated || busyAction !=='' ||
+						!snapshot.initialized || snapshot.session?.status===SESSION_STATUS.LOBBY}
+						onclick={handleReturnToLobby}>
+						↺ Retornar ao lobby
 					</button>
 
-					<button type="button" class="btn btn-danger-outline" disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
+					<button type="button" class="btn btn-danger-outline" disabled={!isAdminAuthenticated || busyAction
+						!=='' } onclick={()=>
 						handleInitDb(true)}
 						>
-						♻️ Reinicializar DB (Sobrescrever)
+						♻️ Reinicializar DB (sobrescrever)
 					</button>
 				</div>
 			</div>
@@ -895,27 +886,27 @@
 
 		<div class="metrics-strip">
 			<div class="metric-box">
-				<span class="metric-label">Documento da Sessão</span>
+				<span class="metric-label">Documento da sessão</span>
 				<strong class="metric-value">bingo/{snapshot.sessionId}</strong>
 			</div>
 			<div class="metric-box">
-				<span class="metric-label">Status Atual</span>
+				<span class="metric-label">Status atual</span>
 				<strong class="metric-value">{snapshot.session?.status?.toUpperCase() ?? 'NÃO CRIADO'}</strong>
 			</div>
 			<div class="metric-box">
-				<span class="metric-label">Cartas no Catálogo (carding)</span>
+				<span class="metric-label">Cartas no catálogo (carding)</span>
 				<strong class="metric-value">{snapshot.cards.length} / {TOTAL_BINGO_CARDS}</strong>
 			</div>
 			<div class="metric-box">
-				<span class="metric-label">Jogadores / Cartelas (results & scores)</span>
+				<span class="metric-label">Jogadores/Cartelas (results e scores)</span>
 				<strong class="metric-value">{snapshot.results.length}</strong>
 			</div>
 			<div class="metric-box">
-				<span class="metric-label">Ocorrências Registradas</span>
+				<span class="metric-label">Ocorrências registradas</span>
 				<strong class="metric-value">{occurringSet.size} / {TOTAL_BINGO_CARDS}</strong>
 			</div>
 			<div class="metric-box">
-				<span class="metric-label">Operações no Log</span>
+				<span class="metric-label">Operações no log</span>
 				<strong class="metric-value">{snapshot.logs.length}</strong>
 			</div>
 		</div>
@@ -926,7 +917,7 @@
 		<div class="panel-header">
 			<div>
 				<h2 id="heading-logs">
-					2. Visualização Contínua do Log de Operações Realizadas (com Timestamps)
+					2. Visualização contínua do log de operações realizadas (com timestamps)
 				</h2>
 				<p class="panel-desc">
 					Monitoramento em tempo real da subcoleção <code>bingo/{snapshot.sessionId}/logs</code> cobrindo
@@ -943,8 +934,8 @@
 					<input type="checkbox" bind:checked={autoScrollLog} />
 					<span>Auto-scroll</span>
 				</label>
-				<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated || snapshot.logs.length===0}
-					onclick={exportLogsAsJson}>
+				<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated ||
+					snapshot.logs.length===0} onclick={exportLogsAsJson}>
 					⬇ Exportar JSON ({snapshot.logs.length})
 				</button>
 			</div>
@@ -973,8 +964,8 @@
 			<div class="empty-log-state">
 				<p>Nenhuma operação registrada para o filtro selecionado.</p>
 				<small>
-					Clique em <strong>"Inicializar DB & Catálogo"</strong> ou
-					<strong>"Iniciar Torneio Manualmente"</strong> acima para registrar as primeiras operações
+					Clique em <strong>"Inicializar DB e catálogo"</strong> ou
+					<strong>"Iniciar torneio manualmente"</strong> acima para registrar as primeiras operações
 					com timestamp.
 				</small>
 			</div>
@@ -995,7 +986,7 @@
 					<p class="log-message">{entry.message}</p>
 					{#if entry.details && Object.keys(entry.details).length > 0}
 					<details class="log-details">
-						<summary>Inspecionar metadados / documentos atualizados</summary>
+						<summary>Inspecionar metadados/documentos atualizados</summary>
 						<pre>{JSON.stringify(entry.details, null, 2)}</pre>
 					</details>
 					{/if}
@@ -1012,7 +1003,7 @@
 			<div class="panel-header">
 				<div>
 					<h2 id="heading-cards">
-						3. Catálogo de Ocorrências do Bingo (<code>carding</code>)
+						3. Catálogo de ocorrências do bingo (<code>carding</code>)
 					</h2>
 					<p class="panel-desc">
 						Registre ocorrências previstas durante a competição de carrinhos-ratoeira. O registro
@@ -1060,12 +1051,13 @@
 						{/if}
 
 						<button type="button" class="btn btn-sm {isOccurred ? 'btn-outline' : 'btn-primary'}"
-							disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=> handleRecordEvent(card.id)}
+							disabled={!isAdminAuthenticated || busyAction !=='' } onclick={()=>
+							handleRecordEvent(card.id)}
 							>
 							{#if isOccurred}
-							Re-sincronizar Ocorrência #{card.id}
+							Re-sincronizar ocorrência #{card.id}
 							{:else}
-							⚡ Registrar Ocorrência #{card.id}
+							⚡ Registrar ocorrência #{card.id}
 							{/if}
 						</button>
 					</div>
@@ -1080,7 +1072,7 @@
 				<div class="panel-header">
 					<div>
 						<h2 id="heading-leaderboard">
-							4. Placar e Cartelas dos Jogadores (<code>scores</code> & <code>results</code>)
+							4. Placar e cartelas dos jogadores (<code>scores</code> e <code>results</code>)
 						</h2>
 						<p class="panel-desc">
 							Acompanhamento em tempo real das subcoleções <code>scores</code> e
@@ -1088,9 +1080,9 @@
 						</p>
 					</div>
 
-					<button type="button" class="btn btn-sm btn-secondary" disabled={!isAdminAuthenticated || busyAction !=='' }
-						onclick={handleSeedDemoPlayers}>
-						+ Gerar 3 Equipes de Teste
+					<button type="button" class="btn btn-sm btn-secondary" disabled={!isAdminAuthenticated || busyAction
+						!=='' } onclick={handleSeedDemoPlayers}>
+						+ Gerar 3 equipes de teste
 					</button>
 				</div>
 
@@ -1098,7 +1090,7 @@
 				<div class="empty-box">
 					<p>Nenhum jogador inicializado nesta sessão ainda.</p>
 					<small>
-						Use o botão <strong>"+ Gerar 3 Equipes de Teste"</strong> ou o formulário abaixo para
+						Use o botão <strong>"+ Gerar 3 equipes de teste"</strong> ou o formulário abaixo para
 						inicializar jogadores e cartelas.
 					</small>
 				</div>
@@ -1107,9 +1099,9 @@
 					{#each snapshot.leaderboard as entry, idx (entry.playerId)}
 					{@const playerResult = resultByPlayerId.get(entry.playerId)}
 					{@const isWinner =
-						Boolean(entry.bingoClaimed) ||
-						(snapshot.session?.status === SESSION_STATUS.FINISHED &&
-							entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
+					Boolean(entry.bingoClaimed) ||
+					(snapshot.session?.status === SESSION_STATUS.FINISHED &&
+					entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
 					<div class="player-score-card {isWinner ? 'player-bingo' : ''}">
 						<div class="player-score-header">
 							<div class="player-rank-info">
@@ -1158,7 +1150,8 @@
 															: cardMarked
 																? 'Marcada pelo participante, ainda não ocorreu (0)'
 																: 'Na cartela, aguardando (0)'}">
-								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : cardOccurred ? '⚡' : cardMarked ? '📌' : ''}
+								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : cardOccurred ? '⚡' : cardMarked ? '📌' :
+								''}
 							</span>
 							{/if}
 							{/each}
@@ -1173,7 +1166,7 @@
 			<section class="card-panel" aria-labelledby="heading-init-player">
 				<div class="panel-header">
 					<div>
-						<h2 id="heading-init-player">5. Inicializar Jogador e Cartela (<code>initPlayer</code>)</h2>
+						<h2 id="heading-init-player">5. Inicializar jogador e cartela (<code>initPlayer</code>)</h2>
 						<p class="panel-desc">
 							Cria documentos sincronizados em <code>results/&#123;playerId&#125;</code> (20 posições:
 							10 na cartela e 10 iguais a <code>-1</code>) e <code>scores/&#123;playerId&#125;</code>.
@@ -1184,11 +1177,12 @@
 				<form class="init-player-form" onsubmit={handleInitPlayer}>
 					<div class="form-row">
 						<label>
-							<span>ID do Jogador (<code>playerId</code>)</span>
-							<input type="text" bind:value={newPlayerId} disabled={!isAdminAuthenticated} required placeholder="equipe_01" />
+							<span>ID do jogador (<code>playerId</code>)</span>
+							<input type="text" bind:value={newPlayerId} disabled={!isAdminAuthenticated} required
+								placeholder="equipe_01" />
 						</label>
 						<label>
-							<span>Nome da Equipe / Jogador</span>
+							<span>Nome da equipe/jogador</span>
 							<input type="text" bind:value={newPlayerName} disabled={!isAdminAuthenticated} required
 								placeholder="Equipe Ratoeira Turbo" />
 						</label>
@@ -1199,8 +1193,9 @@
 							Cartas selecionadas para a cartela:
 							<strong>{selectedCardIdsForPlayer.length} / {PLAYER_BOARD_SIZE}</strong>
 						</span>
-						<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated} onclick={randomizePlayerCards}>
-							🎲 Sortear 10 Cartas Válidas
+						<button type="button" class="btn btn-sm btn-outline" disabled={!isAdminAuthenticated}
+							onclick={randomizePlayerCards}>
+							🎲 Sortear 10 cartas válidas
 						</button>
 					</div>
 
@@ -1214,7 +1209,8 @@
 					<div class="mini-cards-grid">
 						{#each snapshot.cards as card (card.id)}
 						{@const isSelected = selectedCardIdsForPlayer.includes(card.id)}
-						<button type="button" class="mini-card-btn {isSelected ? 'selected' : ''}" disabled={!isAdminAuthenticated} onclick={()=>
+						<button type="button" class="mini-card-btn {isSelected ? 'selected' : ''}"
+							disabled={!isAdminAuthenticated} onclick={()=>
 							toggleCardForPlayer(card.id)}
 							title={card.guireptext}
 							>
@@ -1224,9 +1220,10 @@
 						{/each}
 					</div>
 
-					<button type="submit" class="btn btn-primary btn-full" disabled={!isAdminAuthenticated || busyAction !=='' ||
-						selectedCardIdsForPlayer.length !==PLAYER_BOARD_SIZE || !playerSelectionValidation.valid}>
-						➕ Inicializar Jogador e Cartela no Banco
+					<button type="submit" class="btn btn-primary btn-full" disabled={!isAdminAuthenticated || busyAction
+						!=='' || selectedCardIdsForPlayer.length !==PLAYER_BOARD_SIZE ||
+						!playerSelectionValidation.valid}>
+						➕ Inicializar jogador e cartela no banco
 					</button>
 				</form>
 			</section>
@@ -1235,146 +1232,118 @@
 
 	<!-- DIÁLOGO MODAL DE AUTENTICAÇÃO DE ADMINISTRADOR / OPERADOR (SENHA >= 12 CARACTERES) -->
 	{#if showAdminIdentityDialog}
-		<div class="modal-backdrop" role="presentation">
-			<div
-				class="identity-dialog"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="dialog-admin-identity-title"
-			>
-				<div class="dialog-header">
-					<div>
-						<h2 id="dialog-admin-identity-title">
-							{adminDialogMode === 'reaccess'
-								? '🔑 Reacessar Painel de Administração / Operação'
-								: '🔐 Identificação de Administrador / Operador do Bingo'}
-						</h2>
-						<p class="dialog-subtitle">
-							Nome de operador e senha criptografados no backend (<code>AES-256-GCM</code> +
-							<code>scrypt</code> + token <code>HMAC-SHA256</code>).
-						</p>
-					</div>
-					<button
-						type="button"
-						class="dialog-close"
-						aria-label="Fechar diálogo"
-						onclick={() => (showAdminIdentityDialog = false)}
-					>
-						✕
-					</button>
-				</div>
-
-				<div class="dialog-mode-tabs">
-					<button
-						type="button"
-						class="mode-tab {adminDialogMode === 'register' ? 'active' : ''}"
-						onclick={() => {
-							adminDialogMode = 'register';
-							adminDialogServerError = '';
-						}}
-					>
-						➕ Cadastrar / Autenticar Operador
-					</button>
-					<button
-						type="button"
-						class="mode-tab {adminDialogMode === 'reaccess' ? 'active' : ''}"
-						onclick={() => {
-							adminDialogMode = 'reaccess';
-							adminDialogServerError = '';
-						}}
-					>
-						🔄 Reacessar Operador Existente
-					</button>
-				</div>
-
-				<div class="admin-security-note" role="note">
-					<strong>🛡️ Credencial Operacional Criptografada</strong>
-					<p>
-						Segue o mesmo padrão criptográfico aplicado aos participantes do bingo, exigindo
-						<strong>no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres</strong> na senha secreta do
-						administrador/operador.
+	<div class="modal-backdrop" role="presentation">
+		<div class="identity-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-admin-identity-title">
+			<div class="dialog-header">
+				<div>
+					<h2 id="dialog-admin-identity-title">
+						{adminDialogMode === 'reaccess'
+						? '🔑 Reabrir Painel de Administração/Operação'
+						: '🔐 Identificação de administrador/operador do bingo'}
+					</h2>
+					<p class="dialog-subtitle">
+						Nome de operador e senha criptografados em armazenamento.
 					</p>
 				</div>
-
-				<form class="dialog-form" onsubmit={handleSubmitAdminIdentityDialog}>
-					<div class="field-group">
-						<label for="admin-operator-name">
-							Nome do Administrador / Operador:
-						</label>
-						<input
-							id="admin-operator-name"
-							type="text"
-							bind:value={adminNameInput}
-							oninput={() => (adminDialogServerError = '')}
-							placeholder="Ex.: Operador Chefe Mousetrap"
-							required
-						/>
-					</div>
-
-					<div class="field-group">
-						<label for="admin-operator-passwd">
-							Senha secreta (mínimo {ADMIN_MIN_PASSWD_LEN} caracteres — criptografada no backend):
-						</label>
-						<input
-							id="admin-operator-passwd"
-							type="password"
-							bind:value={adminPasswdInput}
-							oninput={() => (adminDialogServerError = '')}
-							placeholder="Digite uma senha com pelo menos 12 caracteres"
-							required
-							minlength={ADMIN_MIN_PASSWD_LEN}
-						/>
-
-						{#if adminPasswdTrimmedLen > 0 && adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN}
-							<label for="admin-operator-passwd" class="passwd-error-label" role="alert">
-								Erro: a senha do administrador/operador deve conter pelo menos {ADMIN_MIN_PASSWD_LEN}
-								caracteres ({adminPasswdTrimmedLen}/{ADMIN_MIN_PASSWD_LEN}).
-							</label>
-						{:else if adminPasswdTrimmedLen >= ADMIN_MIN_PASSWD_LEN}
-							<label for="admin-operator-passwd" class="passwd-ok-label">
-								✓ Comprimento mínimo de {ADMIN_MIN_PASSWD_LEN} caracteres atendido ({adminPasswdTrimmedLen}
-								caracteres).
-							</label>
-						{:else}
-							<small class="field-hint">
-								Guarde sua senha: ela protege o acesso às operações administrativas em todas as sessões do bingo.
-							</small>
-						{/if}
-					</div>
-
-					{#if adminDialogServerError}
-						<div class="dialog-error-box" role="alert">
-							{adminDialogServerError}
-						</div>
-					{/if}
-
-					<div class="dialog-actions">
-						<button
-							type="button"
-							class="btn btn-outline"
-							onclick={() => (showAdminIdentityDialog = false)}
-						>
-							Cancelar
-						</button>
-						<button
-							type="submit"
-							class="btn btn-primary"
-							disabled={adminDialogSubmitting ||
-								adminNameInput.trim().length === 0 ||
-								adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN}
-						>
-							{#if adminDialogSubmitting}
-								Processando Criptografia no Backend...
-							{:else if adminDialogMode === 'reaccess'}
-								🔑 Autenticar e Reacessar Painel
-							{:else}
-								🔐 Confirmar e Criptografar Operador
-							{/if}
-						</button>
-					</div>
-				</form>
+				<button type="button" class="dialog-close" aria-label="Fechar diálogo" onclick={()=>
+					(showAdminIdentityDialog = false)}
+					>
+					✕
+				</button>
 			</div>
+
+			<div class="dialog-mode-tabs">
+				<button type="button" class="mode-tab {adminDialogMode === 'register' ? 'active' : ''}" onclick={()=> {
+					adminDialogMode = 'register';
+					adminDialogServerError = '';
+					}}
+					>
+					➕ Cadastrar/autenticar operador
+				</button>
+				<button type="button" class="mode-tab {adminDialogMode === 'reaccess' ? 'active' : ''}" onclick={()=> {
+					adminDialogMode = 'reaccess';
+					adminDialogServerError = '';
+					}}
+					>
+					🔄 Reabrir operador existente
+				</button>
+			</div>
+
+			<div class="admin-security-note" role="note">
+				<strong>🛡️ Credencial operacional</strong>
+				<p>
+					Segue o mesmo padrão criptográfico aplicado aos participantes do bingo, exigindo
+					<strong>no mínimo {ADMIN_MIN_PASSWD_LEN} caracteres</strong> na senha secreta do
+					administrador/operador.
+				</p>
+			</div>
+
+			<form class="dialog-form" onsubmit={handleSubmitAdminIdentityDialog}>
+				<div class="field-group">
+					<label for="admin-operator-name">
+						Nome do administrador/operador:
+					</label>
+					<input id="admin-operator-name" type="text" bind:value={adminNameInput} oninput={()=>
+					(adminDialogServerError = '')}
+					placeholder="Ex.: Operador Chefe Mousetrap"
+					required
+					/>
+				</div>
+
+				<div class="field-group">
+					<label for="admin-operator-passwd">
+						Senha secreta (mínimo {ADMIN_MIN_PASSWD_LEN} caracteres — criptografada no armazenamento):
+					</label>
+					<input id="admin-operator-passwd" type="password" bind:value={adminPasswdInput} oninput={()=>
+					(adminDialogServerError = '')}
+					placeholder="Digite uma senha com pelo menos {ADMIN_MIN_PASSWD_LEN} caracteres"
+					required
+					minlength={ADMIN_MIN_PASSWD_LEN}
+					/>
+
+					{#if adminPasswdTrimmedLen > 0 && adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN} <label
+						for="admin-operator-passwd" class="passwd-error-label" role="alert">
+						Erro: a senha do administrador/operador deve conter pelo menos {ADMIN_MIN_PASSWD_LEN}
+						caracteres ({adminPasswdTrimmedLen}/{ADMIN_MIN_PASSWD_LEN}).
+						</label>
+						{:else if adminPasswdTrimmedLen >= ADMIN_MIN_PASSWD_LEN}
+						<label for="admin-operator-passwd" class="passwd-ok-label">
+							✓ Comprimento mínimo de {ADMIN_MIN_PASSWD_LEN} caracteres atendido ({adminPasswdTrimmedLen}
+							caracteres).
+						</label>
+						{:else}
+						<small class="field-hint">
+							Guarde sua senha: ela protege o acesso às operações administrativas em todas as sessões do
+							bingo.
+						</small>
+						{/if}
+				</div>
+
+				{#if adminDialogServerError}
+				<div class="dialog-error-box" role="alert">
+					{adminDialogServerError}
+				</div>
+				{/if}
+
+				<div class="dialog-actions">
+					<button type="button" class="btn btn-outline" onclick={()=> (showAdminIdentityDialog = false)}
+						>
+						Cancelar
+					</button>
+					<button type="submit" class="btn btn-primary" disabled={adminDialogSubmitting ||
+						adminNameInput.trim().length===0 || adminPasswdTrimmedLen < ADMIN_MIN_PASSWD_LEN}>
+						{#if adminDialogSubmitting}
+						Processando ação...
+						{:else if adminDialogMode === 'reaccess'}
+						🔑 Autenticar e reabrir painel
+						{:else}
+						🔐 Confirmar e criptografar operador
+						{/if}
+					</button>
+				</div>
+			</form>
 		</div>
+	</div>
 	{/if}
 </div>
 
@@ -1534,7 +1503,7 @@
 		font-weight: 500;
 	}
 
-	.alert > span {
+	.alert>span {
 		text-align: center;
 	}
 
