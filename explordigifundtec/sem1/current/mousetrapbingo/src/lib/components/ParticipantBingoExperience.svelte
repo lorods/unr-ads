@@ -2323,7 +2323,7 @@
 							{#if card.isSelected}
 							<span class="badge-yes">✓ Escolhido</span>
 							{:else}
-							<span class="badge-no">Não selecionado (-1)</span>
+							<span class="badge-no">Não selecionado</span>
 							{/if}
 						</td>
 						<td>
