@@ -760,9 +760,9 @@
 
 		<div class="admin-auth-actions">
 			{#if isAdminAuthenticated}
-			<button type="button" class="btn btn-sm btn-outline" onclick={()=> openAdminIdentityModal('register')}
+			<button type="button" class="btn btn-sm btn-outline" onclick={()=> openAdminIdentityModal('reaccess')}
 				>
-				🔄 Atualizar credencial do operador único
+				🔄 Trocar de operador
 			</button>
 			<button type="button" class="btn btn-sm btn-danger-outline" onclick={handleDisconnectAdmin}>
 				Sair
@@ -794,7 +794,7 @@
 				jogadores exigem autenticação criptografada em armazenamento (<code>AES-256-GCM</code> +
 				<code>scrypt</code> + token <code>HMAC-SHA256</code>) com senha mínima de
 				<strong>{ADMIN_MIN_PASSWD_LEN} caracteres</strong>. Para preservar a integridade do jogo, é
-				permitido o upsert de <strong>apenas {MAX_ADMIN_OPERATORS} administrador/operador</strong> no
+				permitido o cadastro de <strong>apenas {MAX_ADMIN_OPERATORS} administrador(es)/operador(es)</strong> no
 				banco de dados.
 			</p>
 		</div>
@@ -1293,12 +1293,14 @@
 			</div>
 
 			<div class="dialog-mode-tabs">
-				<button type="button" class="mode-tab {adminDialogMode === 'register' ? 'active' : ''}" onclick={()=> {
+				<button type="button"
+					class="mode-tab {((!hasRegisteredAdmin) && (adminDialogMode === 'register')) ? 'active' : ''}"
+					disabled={hasRegisteredAdmin} onclick={()=> {
 					adminDialogMode = 'register';
 					adminDialogServerError = '';
 					}}
 					>
-					{hasRegisteredAdmin ? '🔄 Atualização do operador único' : '➕ Cadastrar único operador'}
+					➕ Cadastrar único operador
 				</button>
 				<button type="button" class="mode-tab {adminDialogMode === 'reaccess' ? 'active' : ''}" onclick={()=> {
 					adminDialogMode = 'reaccess';
