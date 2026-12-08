@@ -347,7 +347,7 @@
 			const hasOccurred = occurringSet.has(card.id);
 			const boardSlotIndex = slotByCardId.has(card.id) ? slotByCardId.get(card.id) : null;
 			const markingEpochMs =
-				hasRecord && isMarked && boardSlotIndex !== null
+				hasRecord && isMarked && hasOccurred && boardSlotIndex !== null
 					? (recordTiebreaker[boardSlotIndex] ?? null)
 					: null;
 
@@ -1022,6 +1022,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					occurringEventIds: snapshot.session?.occurringEventIds ?? [],
 					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					thresholdDistanceMeters: snapshot.session?.thresholdDistanceMeters ?? 1550,
 					playerId:
@@ -1254,6 +1255,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					occurringEventIds: snapshot.session?.occurringEventIds ?? [],
 					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
@@ -1408,6 +1410,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					occurringEventIds: snapshot.session?.occurringEventIds ?? [],
 					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
@@ -1628,6 +1631,20 @@
 					overwrite: true,
 					initialStatus: SESSION_STATUS.LOBBY
 				});
+				for (const p of s.players) {
+					await sDb.initPlayer({
+						playerId: p.playerId,
+						playerName: p.playerName,
+						selectedCardIds: p.cards,
+						participantType: p.participantType,
+						teamId: p.teamId,
+						markedCardIds: []
+					});
+				}
+				await sDb.startSession();
+				for (const evId of s.occurring) {
+					await sDb.recordOccurringEvent(evId);
+				}
 				const closingClaimants = [];
 				for (const p of s.players) {
 					const initialMarked =
@@ -1640,19 +1657,27 @@
 							lastCardId: p.marked[p.marked.length - 1]
 						});
 					}
-					await sDb.initPlayer({
-						playerId: p.playerId,
-						playerName: p.playerName,
-						selectedCardIds: p.cards,
-						participantType: p.participantType,
-						teamId: p.teamId,
-						markedCardIds: initialMarked,
-						tiebreakerBoardMarkings: Array.isArray(p.tiebreaker) ? p.tiebreaker : undefined
-					});
-				}
-				await sDb.startSession();
-				for (const evId of s.occurring) {
-					await sDb.recordOccurringEvent(evId);
+					if (Array.isArray(p.tiebreaker)) {
+						const initialSet = new Set(initialMarked);
+						const initialTiebreaker = p.cards
+							.slice()
+							.sort((a, b) => a - b)
+							.map((cId, idx) => (initialSet.has(cId) ? (p.tiebreaker[idx] ?? null) : null));
+						await sDb.initPlayer({
+							playerId: p.playerId,
+							playerName: p.playerName,
+							selectedCardIds: p.cards,
+							participantType: p.participantType,
+							teamId: p.teamId,
+							markedCardIds: initialMarked,
+							tiebreakerBoardMarkings: initialTiebreaker
+						});
+					} else {
+						await sDb.updatePlayerMarkedCards({
+							playerId: p.playerId,
+							markedCardIds: initialMarked
+						});
+					}
 				}
 				for (const claimant of closingClaimants) {
 					const check = await sDb.checkSessionExists();
@@ -2097,10 +2122,10 @@
 							<div class="card-top-bar">
 								<span class="card-number">#{card.id}</span>
 								<code class="card-alias">{card.alias}</code>
-								{#if card.isMarked && card.markingEpochMs !== null}
+								{#if card.isMarked && card.hasOccurred && card.markingEpochMs !== null}
 								<span
 									class="epoch-pill"
-									title="Epoch relativa em tiebreakerBoardMarkings[{card.boardSlotIndex}]: {card.markingEpochMs} ms desde a inicialização do DB (desmarcar remove este carimbo)">
+									title="Epoch relativa em tiebreakerBoardMarkings[{card.boardSlotIndex}]: {card.markingEpochMs} ms desde a inicialização do DB (gerada apenas para marcações após a ocorrência do evento; desmarcar remove este carimbo)">
 									⏱ {formatRelativeMarkingEpoch(card.markingEpochMs)}
 								</span>
 								{/if}

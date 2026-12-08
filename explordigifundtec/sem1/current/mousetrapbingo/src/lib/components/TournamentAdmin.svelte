@@ -1197,7 +1197,7 @@
 							{@const cardMarked = playerMarkedSet.has(cardId)}
 							{@const cardOccurred = occurringSet.has(cardId)}
 							{@const slotIdx = playerSelectedSlots.indexOf(cardId)}
-							{@const slotEpoch = slotIdx >= 0 ? playerTiebreaker[slotIdx] : null}
+							{@const slotEpoch = slotIdx >= 0 && cardMarked && cardOccurred ? playerTiebreaker[slotIdx] : null}
 							{@const slotEpochFormatted = formatRelativeMarkingEpoch(slotEpoch)}
 							<span class="board-chip {state === CARD_STATE.MATCHED
 														? 'chip-matched'

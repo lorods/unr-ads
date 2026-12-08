@@ -276,10 +276,17 @@ function reconcileRestoredLocalStore(store) {
 			? playerData.tiebreakerBoardMarkings
 			: prevScore.tiebreakerBoardMarkings;
 		const normalizedRaw = normalizeTiebreakerBoardMarkings(rawTiebreaker, PLAYER_BOARD_SIZE);
+		const occurringSet = new Set(occurringIds);
 		const markedSet = new Set(progress.markedInBoardIds);
 		const tiebreakerBoardMarkings = Array.from({ length: PLAYER_BOARD_SIZE }, (_, slotIdx) => {
 			const cardId = progress.selectedCardIds[slotIdx];
-			if (!Number.isInteger(cardId) || !markedSet.has(cardId)) return null;
+			if (
+				!Number.isInteger(cardId) ||
+				!markedSet.has(cardId) ||
+				!occurringSet.has(cardId)
+			) {
+				return null;
+			}
 			return normalizedRaw[slotIdx];
 		});
 		const bingoClaimed = Boolean(playerData.bingoClaimed);
@@ -633,9 +640,17 @@ export function formatRelativeMarkingEpoch(epochMs) {
 
 /**
  * Calcula o próximo vetor `tiebreakerBoardMarkings[10]` alinhado às 10 cartas ordenadas de
- * `nextSelectedCardIds[0..9]`. Novas marcações recebem `nowMs - zeroEpochMs`; cartas que
- * permaneceram marcadas preservam sua epoch original; cartas desmarcadas (inclusive cards
- * concretizados desmarcados pelo participante) perdem imediatamente seu valor (`null`).
+ * `nextSelectedCardIds[0..9]`.
+ *
+ * Regras de integridade temporal:
+ * - A marcação de um card cujo evento ainda NÃO ocorreu em `occurringEventIds` nunca gera
+ *   epoch de desempate (`null`);
+ * - Se um card foi pré-marcado antes de o evento ocorrer (`prevMarkedSet.has(cardId)` com epoch `null`),
+ *   a concretização posterior do evento (ou a marcação de outros cards) não fabrica uma epoch retroativa/instantânea:
+ *   sua posição permanece `null` (a menos que seja desmarcado e marcado após a ocorrência);
+ * - Novas marcações feitas sobre cards já ocorridos (`!prevMarkedSet.has(cardId) && occurringSet.has(cardId)`)
+ *   recebem `nowMs - zeroEpochMs` quando `allowNewMarkEpoch` é verdadeiro;
+ * - Cartas já marcadas após a ocorrência preservam sua epoch original, e cartas desmarcadas perdem seu valor (`null`).
  *
  * @param {object} [params]
  * @param {number[]} [params.prevSelectedCardIds=[]]
@@ -643,8 +658,10 @@ export function formatRelativeMarkingEpoch(epochMs) {
  * @param {unknown} [params.prevTiebreakerBoardMarkings=[]]
  * @param {number[]} [params.nextSelectedCardIds=[]]
  * @param {Iterable<number>} [params.nextMarkedCardIds=[]]
+ * @param {Iterable<number>} [params.occurringEventIds=[]]
  * @param {number} [params.zeroEpochMs=0]
  * @param {number} [params.nowMs=Date.now()]
+ * @param {boolean} [params.allowNewMarkEpoch=true]
  * @returns {Array<number | null>}
  */
 export function computeNextTiebreakerBoardMarkings({
@@ -653,13 +670,16 @@ export function computeNextTiebreakerBoardMarkings({
 	prevTiebreakerBoardMarkings = [],
 	nextSelectedCardIds = [],
 	nextMarkedCardIds = [],
+	occurringEventIds = [],
 	zeroEpochMs = 0,
-	nowMs = Date.now()
+	nowMs = Date.now(),
+	allowNewMarkEpoch = true
 } = {}) {
 	const normalizedPrev = normalizeTiebreakerBoardMarkings(
 		prevTiebreakerBoardMarkings,
 		PLAYER_BOARD_SIZE
 	);
+	const occurringSet = new Set(occurringEventIds ?? []);
 	const prevMarkedSet = new Set(prevMarkedCardIds ?? []);
 	const prevEpochByCardId = new Map();
 
@@ -671,7 +691,12 @@ export function computeNextTiebreakerBoardMarkings({
 		) {
 			const cardId = prevSelectedCardIds[slotIdx];
 			const prevEpoch = normalizedPrev[slotIdx];
-			if (Number.isInteger(cardId) && prevMarkedSet.has(cardId) && prevEpoch !== null) {
+			if (
+				Number.isInteger(cardId) &&
+				prevMarkedSet.has(cardId) &&
+				occurringSet.has(cardId) &&
+				prevEpoch !== null
+			) {
 				prevEpochByCardId.set(cardId, prevEpoch);
 			}
 		}
@@ -689,12 +714,18 @@ export function computeNextTiebreakerBoardMarkings({
 			slotIdx += 1
 		) {
 			const cardId = nextSelectedCardIds[slotIdx];
-			if (!Number.isInteger(cardId) || !nextMarkedSet.has(cardId)) {
+			if (
+				!Number.isInteger(cardId) ||
+				!nextMarkedSet.has(cardId) ||
+				!occurringSet.has(cardId)
+			) {
 				nextTiebreaker[slotIdx] = null;
 			} else if (prevEpochByCardId.has(cardId)) {
 				nextTiebreaker[slotIdx] = prevEpochByCardId.get(cardId);
-			} else {
+			} else if (!prevMarkedSet.has(cardId) && allowNewMarkEpoch) {
 				nextTiebreaker[slotIdx] = relEpoch;
+			} else {
+				nextTiebreaker[slotIdx] = null;
 			}
 		}
 	}
@@ -704,7 +735,7 @@ export function computeNextTiebreakerBoardMarkings({
 
 /**
  * Extrai o perfil temporal de desempate a partir de `tiebreakerBoardMarkings[10]`,
- * separando as epochs das marcações concretizadas (`matchedCardIds`) de todas as marcações ativas.
+ * considerando exclusivamente as epochs de marcações concretizadas (`matchedCardIds`).
  *
  * @param {object} entry
  * @returns {{
@@ -727,12 +758,10 @@ export function extractParticipantTiebreakerProfile(entry) {
 	const matchedSet = new Set(Array.isArray(entry?.matchedCardIds) ? entry.matchedCardIds : []);
 
 	const concretizedEpochs = [];
-	const allMarkedEpochs = [];
 
 	for (let slotIdx = 0; slotIdx < PLAYER_BOARD_SIZE; slotIdx += 1) {
 		const epoch = markings[slotIdx];
 		if (epoch === null) continue;
-		allMarkedEpochs.push(epoch);
 		const cardId = selectedIds[slotIdx];
 		if (Number.isInteger(cardId)) {
 			if (matchedSet.has(cardId)) {
@@ -744,13 +773,9 @@ export function extractParticipantTiebreakerProfile(entry) {
 	}
 
 	const concretizedEpochsDesc = [...concretizedEpochs].sort((x, y) => y - x);
-	const allMarkedEpochsAsc = [...allMarkedEpochs].sort((x, y) => x - y);
+	const allMarkedEpochsAsc = [...concretizedEpochs].sort((x, y) => x - y);
 	const decisiveEpochMs =
-		concretizedEpochsDesc.length > 0
-			? concretizedEpochsDesc[0]
-			: allMarkedEpochsAsc.length > 0
-				? allMarkedEpochsAsc[0]
-				: null;
+		concretizedEpochsDesc.length > 0 ? concretizedEpochsDesc[0] : null;
 
 	return {
 		concretizedEpochsDesc,
@@ -761,7 +786,9 @@ export function extractParticipantTiebreakerProfile(entry) {
 
 /**
  * Compara dois participantes empatados em pontos usando `tiebreakerBoardMarkings[10]`.
- * Quanto menor a epoch relativa de marcação (ms desde a inicialização do DB), maior a colocação.
+ * Apenas epochs geradas por marcações feitas após a ocorrência do respectivo evento contam;
+ * marcações prévias à ocorrência permanecem sem epoch (`null`, tratadas como `+Infinity`).
+ * Quanto menor a epoch relativa de marcação (ms desde a inicialização do DB), melhor a colocação.
  *
  * @param {object} a
  * @param {object} b
@@ -769,40 +796,25 @@ export function extractParticipantTiebreakerProfile(entry) {
  */
 export function compareTiebreakerBoardMarkings(a, b) {
 	const score = Math.max(0, Math.min(PLAYER_BOARD_SIZE, a?.eventsMatchedSoFar ?? 0));
+	if (score <= 0) return 0;
+
 	const profA = extractParticipantTiebreakerProfile(a);
 	const profB = extractParticipantTiebreakerProfile(b);
 
-	if (score > 0) {
-		const missingCountA = Math.max(0, score - profA.concretizedEpochsDesc.length);
-		const missingCountB = Math.max(0, score - profB.concretizedEpochsDesc.length);
-		const paddedA = [
-			...Array.from({ length: missingCountA }, () => Number.POSITIVE_INFINITY),
-			...profA.concretizedEpochsDesc.slice(0, score)
-		];
-		const paddedB = [
-			...Array.from({ length: missingCountB }, () => Number.POSITIVE_INFINITY),
-			...profB.concretizedEpochsDesc.slice(0, score)
-		];
+	const missingCountA = Math.max(0, score - profA.concretizedEpochsDesc.length);
+	const missingCountB = Math.max(0, score - profB.concretizedEpochsDesc.length);
+	const paddedA = [
+		...Array.from({ length: missingCountA }, () => Number.POSITIVE_INFINITY),
+		...profA.concretizedEpochsDesc.slice(0, score)
+	];
+	const paddedB = [
+		...Array.from({ length: missingCountB }, () => Number.POSITIVE_INFINITY),
+		...profB.concretizedEpochsDesc.slice(0, score)
+	];
 
-		for (let i = 0; i < score; i += 1) {
-			if (paddedA[i] !== paddedB[i]) {
-				return paddedA[i] < paddedB[i] ? -1 : 1;
-			}
-		}
-	}
-
-	const maxLen = Math.max(profA.allMarkedEpochsAsc.length, profB.allMarkedEpochsAsc.length);
-	for (let i = 0; i < maxLen; i += 1) {
-		const epochA =
-			i < profA.allMarkedEpochsAsc.length
-				? profA.allMarkedEpochsAsc[i]
-				: Number.POSITIVE_INFINITY;
-		const epochB =
-			i < profB.allMarkedEpochsAsc.length
-				? profB.allMarkedEpochsAsc[i]
-				: Number.POSITIVE_INFINITY;
-		if (epochA !== epochB) {
-			return epochA < epochB ? -1 : 1;
+	for (let i = 0; i < score; i += 1) {
+		if (paddedA[i] !== paddedB[i]) {
+			return paddedA[i] < paddedB[i] ? -1 : 1;
 		}
 	}
 
@@ -1493,6 +1505,7 @@ export class BingoDatabase {
 				prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
 				nextSelectedCardIds: sortedSelectedIds,
 				nextMarkedCardIds: progress.markedInBoardIds,
+				occurringEventIds: store.session?.occurringEventIds ?? [],
 				zeroEpochMs,
 				nowMs
 			});
@@ -1637,6 +1650,7 @@ export class BingoDatabase {
 			prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
 			nextSelectedCardIds: sortedSelectedIds,
 			nextMarkedCardIds: progress.markedInBoardIds,
+			occurringEventIds: sessionDocData.occurringEventIds ?? [],
 			zeroEpochMs,
 			nowMs
 		});
@@ -1861,6 +1875,7 @@ export class BingoDatabase {
 				prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
 				nextSelectedCardIds: nextProgress.selectedCardIds,
 				nextMarkedCardIds: nextProgress.markedInBoardIds,
+				occurringEventIds: occurringIds,
 				zeroEpochMs: resolveSessionZeroEpochMs(store.session),
 				nowMs
 			});
@@ -2018,6 +2033,7 @@ export class BingoDatabase {
 			prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
 			nextSelectedCardIds: nextProgress.selectedCardIds,
 			nextMarkedCardIds: nextProgress.markedInBoardIds,
+			occurringEventIds: occurringIds,
 			zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
 			nowMs
 		});
@@ -2454,7 +2470,7 @@ export class BingoDatabase {
 			const hasOccurred = occurringSet.has(card.id);
 			const boardSlotIndex = slotByCardId.has(card.id) ? slotByCardId.get(card.id) : null;
 			const markingEpochMs =
-				boardSlotIndex !== null && isMarked
+				boardSlotIndex !== null && isMarked && hasOccurred
 					? (tiebreakerBoardMarkings[boardSlotIndex] ?? null)
 					: null;
 			const cardState = Array.isArray(playerResult.cardStates)
@@ -2825,7 +2841,9 @@ export class BingoDatabase {
 					prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
 					nextSelectedCardIds: progress.selectedCardIds,
 					nextMarkedCardIds: progress.markedInBoardIds,
-					zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+					occurringEventIds: updatedOccurringIds,
+					zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
+					allowNewMarkEpoch: false
 				});
 
 				store.results.set(playerId, {
@@ -2952,7 +2970,9 @@ export class BingoDatabase {
 				prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
 				nextSelectedCardIds: progress.selectedCardIds,
 				nextMarkedCardIds: progress.markedInBoardIds,
-				zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+				occurringEventIds: updatedOccurringIds,
+				zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
+				allowNewMarkEpoch: false
 			});
 
 			batch.update(playerDoc.ref, {
