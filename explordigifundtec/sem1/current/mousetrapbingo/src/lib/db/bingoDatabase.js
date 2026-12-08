@@ -252,6 +252,15 @@ export function buildMissingSessionErrorMsg(sessionId, target = 'itens do banco 
 
 function reconcileRestoredLocalStore(store) {
 	if (!store || !store.session) return store;
+	if (!Number.isFinite(store.session.dbInitializedAtMs) || store.session.dbInitializedAtMs <= 0) {
+		const fallbackZero = resolveSessionZeroEpochMs(store.session);
+		if (fallbackZero > 0) {
+			store.session = {
+				...store.session,
+				dbInitializedAtMs: fallbackZero
+			};
+		}
+	}
 	const occurringIds = Array.isArray(store.session.occurringEventIds)
 		? store.session.occurringEventIds
 		: [];
@@ -262,13 +271,26 @@ function reconcileRestoredLocalStore(store) {
 			markedCardIds: playerData.markedCardIds ?? [],
 			occurringEventIds: occurringIds
 		});
+		const prevScore = store.scores.get(playerId) ?? {};
+		const rawTiebreaker = Array.isArray(playerData.tiebreakerBoardMarkings)
+			? playerData.tiebreakerBoardMarkings
+			: prevScore.tiebreakerBoardMarkings;
+		const normalizedRaw = normalizeTiebreakerBoardMarkings(rawTiebreaker, PLAYER_BOARD_SIZE);
+		const markedSet = new Set(progress.markedInBoardIds);
+		const tiebreakerBoardMarkings = Array.from({ length: PLAYER_BOARD_SIZE }, (_, slotIdx) => {
+			const cardId = progress.selectedCardIds[slotIdx];
+			if (!Number.isInteger(cardId) || !markedSet.has(cardId)) return null;
+			return normalizedRaw[slotIdx];
+		});
 		const bingoClaimed = Boolean(playerData.bingoClaimed);
 		store.results.set(playerId, {
 			...playerData,
+			selectedCardIds: progress.selectedCardIds,
+			markedCardIds: progress.markedInBoardIds,
 			cardStates: progress.cardStates,
+			tiebreakerBoardMarkings,
 			bingoClaimed
 		});
-		const prevScore = store.scores.get(playerId) ?? {};
 		store.scores.set(playerId, {
 			...prevScore,
 			playerId,
@@ -276,8 +298,10 @@ function reconcileRestoredLocalStore(store) {
 			participantType:
 				playerData.participantType ?? prevScore.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 			teamId: playerData.teamId ?? prevScore.teamId ?? null,
+			selectedCardIds: progress.selectedCardIds,
 			eventsMatchedSoFar: progress.eventsMatchedSoFar,
 			matchedCardIds: progress.matchedCardIds,
+			tiebreakerBoardMarkings,
 			bingoClaimed: Boolean(prevScore.bingoClaimed || bingoClaimed),
 			updatedAt: prevScore.updatedAt ?? playerData.updatedAt ?? null
 		});
@@ -521,28 +545,355 @@ export function computePlayerBoardProgress({
 }
 
 /**
- * Ordena entradas do placar decrescentemente pela pontuação validada (`eventsMatchedSoFar`),
- * priorizando reivindicações de bingo (`bingoClaimed`) em caso de empate.
+ * Resolve o marco zero (timestamp em ms da inicialização da sessão no banco de dados)
+ * utilizado para calcular as epochs relativas em `tiebreakerBoardMarkings[10]`.
+ *
+ * @param {object | null | undefined} session
+ * @returns {number}
+ */
+export function resolveSessionZeroEpochMs(session) {
+	if (!session || typeof session !== 'object') return 0;
+	if (Number.isFinite(session.dbInitializedAtMs) && session.dbInitializedAtMs > 0) {
+		return Math.round(session.dbInitializedAtMs);
+	}
+	const created = session.createdAt;
+	if (typeof created === 'number' && Number.isFinite(created) && created > 0) {
+		return Math.round(created);
+	}
+	if (typeof created === 'string') {
+		const parsed = Date.parse(created);
+		if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+	}
+	if (created && typeof created === 'object') {
+		if (typeof created.toMillis === 'function') {
+			const ms = created.toMillis();
+			if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+		}
+		if (typeof created.seconds === 'number') {
+			const ms = created.seconds * 1000 + Math.floor((created.nanoseconds ?? 0) / 1e6);
+			if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+		}
+	}
+	return 0;
+}
+
+/**
+ * Cria um vetor `tiebreakerBoardMarkings[10]` inicializado com `null` nas 10 posições da cartela.
+ *
+ * @param {number} [size=PLAYER_BOARD_SIZE]
+ * @returns {Array<number | null>}
+ */
+export function createEmptyTiebreakerBoardMarkings(size = PLAYER_BOARD_SIZE) {
+	return Array.from({ length: size }, () => null);
+}
+
+/**
+ * Normaliza `tiebreakerBoardMarkings` para exatamente `PLAYER_BOARD_SIZE` (10) posições,
+ * preservando inteiros não negativos finitos e convertendo posições vazias/inválidas em `null`.
+ *
+ * @param {unknown} rawMarkings
+ * @param {number} [size=PLAYER_BOARD_SIZE]
+ * @returns {Array<number | null>}
+ */
+export function normalizeTiebreakerBoardMarkings(rawMarkings, size = PLAYER_BOARD_SIZE) {
+	const source = Array.isArray(rawMarkings) ? rawMarkings : [];
+	return Array.from({ length: size }, (_, idx) => {
+		const val = source[idx];
+		return typeof val === 'number' && Number.isFinite(val) && val >= 0
+			? Math.round(val)
+			: null;
+	});
+}
+
+/**
+ * Formata uma epoch relativa (ms desde a inicialização do DB da sessão) para exibição legível.
+ *
+ * @param {number | null | undefined} epochMs
+ * @returns {string | null}
+ */
+export function formatRelativeMarkingEpoch(epochMs) {
+	if (typeof epochMs !== 'number' || !Number.isFinite(epochMs) || epochMs < 0) {
+		return null;
+	}
+	const totalMs = Math.round(epochMs);
+	if (totalMs < 60_000) {
+		return `+${(totalMs / 1000).toFixed(3)}s`;
+	}
+	const totalSec = Math.floor(totalMs / 1000);
+	const ms = String(totalMs % 1000).padStart(3, '0');
+	const min = Math.floor(totalSec / 60);
+	const sec = String(totalSec % 60).padStart(2, '0');
+	if (min < 60) {
+		return `+${min}m${sec}.${ms}s`;
+	}
+	const hr = Math.floor(min / 60);
+	const remMin = String(min % 60).padStart(2, '0');
+	return `+${hr}h${remMin}m${sec}.${ms}s`;
+}
+
+/**
+ * Calcula o próximo vetor `tiebreakerBoardMarkings[10]` alinhado às 10 cartas ordenadas de
+ * `nextSelectedCardIds[0..9]`. Novas marcações recebem `nowMs - zeroEpochMs`; cartas que
+ * permaneceram marcadas preservam sua epoch original; cartas desmarcadas (inclusive cards
+ * concretizados desmarcados pelo participante) perdem imediatamente seu valor (`null`).
+ *
+ * @param {object} [params]
+ * @param {number[]} [params.prevSelectedCardIds=[]]
+ * @param {Iterable<number>} [params.prevMarkedCardIds=[]]
+ * @param {unknown} [params.prevTiebreakerBoardMarkings=[]]
+ * @param {number[]} [params.nextSelectedCardIds=[]]
+ * @param {Iterable<number>} [params.nextMarkedCardIds=[]]
+ * @param {number} [params.zeroEpochMs=0]
+ * @param {number} [params.nowMs=Date.now()]
+ * @returns {Array<number | null>}
+ */
+export function computeNextTiebreakerBoardMarkings({
+	prevSelectedCardIds = [],
+	prevMarkedCardIds = [],
+	prevTiebreakerBoardMarkings = [],
+	nextSelectedCardIds = [],
+	nextMarkedCardIds = [],
+	zeroEpochMs = 0,
+	nowMs = Date.now()
+} = {}) {
+	const normalizedPrev = normalizeTiebreakerBoardMarkings(
+		prevTiebreakerBoardMarkings,
+		PLAYER_BOARD_SIZE
+	);
+	const prevMarkedSet = new Set(prevMarkedCardIds ?? []);
+	const prevEpochByCardId = new Map();
+
+	if (Array.isArray(prevSelectedCardIds)) {
+		for (
+			let slotIdx = 0;
+			slotIdx < Math.min(PLAYER_BOARD_SIZE, prevSelectedCardIds.length);
+			slotIdx += 1
+		) {
+			const cardId = prevSelectedCardIds[slotIdx];
+			const prevEpoch = normalizedPrev[slotIdx];
+			if (Number.isInteger(cardId) && prevMarkedSet.has(cardId) && prevEpoch !== null) {
+				prevEpochByCardId.set(cardId, prevEpoch);
+			}
+		}
+	}
+
+	const safeZero = Number.isFinite(zeroEpochMs) && zeroEpochMs > 0 ? zeroEpochMs : 0;
+	const relEpoch = Math.max(0, Math.round(nowMs - safeZero));
+	const nextMarkedSet = new Set(nextMarkedCardIds ?? []);
+	const nextTiebreaker = createEmptyTiebreakerBoardMarkings(PLAYER_BOARD_SIZE);
+
+	if (Array.isArray(nextSelectedCardIds)) {
+		for (
+			let slotIdx = 0;
+			slotIdx < Math.min(PLAYER_BOARD_SIZE, nextSelectedCardIds.length);
+			slotIdx += 1
+		) {
+			const cardId = nextSelectedCardIds[slotIdx];
+			if (!Number.isInteger(cardId) || !nextMarkedSet.has(cardId)) {
+				nextTiebreaker[slotIdx] = null;
+			} else if (prevEpochByCardId.has(cardId)) {
+				nextTiebreaker[slotIdx] = prevEpochByCardId.get(cardId);
+			} else {
+				nextTiebreaker[slotIdx] = relEpoch;
+			}
+		}
+	}
+
+	return nextTiebreaker;
+}
+
+/**
+ * Extrai o perfil temporal de desempate a partir de `tiebreakerBoardMarkings[10]`,
+ * separando as epochs das marcações concretizadas (`matchedCardIds`) de todas as marcações ativas.
+ *
+ * @param {object} entry
+ * @returns {{
+ *   concretizedEpochsDesc: number[],
+ *   allMarkedEpochsAsc: number[],
+ *   decisiveEpochMs: number | null
+ * }}
+ */
+export function extractParticipantTiebreakerProfile(entry) {
+	const markings = normalizeTiebreakerBoardMarkings(
+		entry?.tiebreakerBoardMarkings,
+		PLAYER_BOARD_SIZE
+	);
+	const selectedIds =
+		Array.isArray(entry?.selectedCardIds) && entry.selectedCardIds.length > 0
+			? entry.selectedCardIds
+			: Array.isArray(entry?.cardStates)
+				? extractBoardSelectionFromStates(entry.cardStates).selectedCardIds
+				: [];
+	const matchedSet = new Set(Array.isArray(entry?.matchedCardIds) ? entry.matchedCardIds : []);
+
+	const concretizedEpochs = [];
+	const allMarkedEpochs = [];
+
+	for (let slotIdx = 0; slotIdx < PLAYER_BOARD_SIZE; slotIdx += 1) {
+		const epoch = markings[slotIdx];
+		if (epoch === null) continue;
+		allMarkedEpochs.push(epoch);
+		const cardId = selectedIds[slotIdx];
+		if (Number.isInteger(cardId)) {
+			if (matchedSet.has(cardId)) {
+				concretizedEpochs.push(epoch);
+			}
+		} else if (selectedIds.length === 0 && matchedSet.size > 0) {
+			concretizedEpochs.push(epoch);
+		}
+	}
+
+	const concretizedEpochsDesc = [...concretizedEpochs].sort((x, y) => y - x);
+	const allMarkedEpochsAsc = [...allMarkedEpochs].sort((x, y) => x - y);
+	const decisiveEpochMs =
+		concretizedEpochsDesc.length > 0
+			? concretizedEpochsDesc[0]
+			: allMarkedEpochsAsc.length > 0
+				? allMarkedEpochsAsc[0]
+				: null;
+
+	return {
+		concretizedEpochsDesc,
+		allMarkedEpochsAsc,
+		decisiveEpochMs
+	};
+}
+
+/**
+ * Compara dois participantes empatados em pontos usando `tiebreakerBoardMarkings[10]`.
+ * Quanto menor a epoch relativa de marcação (ms desde a inicialização do DB), maior a colocação.
+ *
+ * @param {object} a
+ * @param {object} b
+ * @returns {number}
+ */
+export function compareTiebreakerBoardMarkings(a, b) {
+	const score = Math.max(0, Math.min(PLAYER_BOARD_SIZE, a?.eventsMatchedSoFar ?? 0));
+	const profA = extractParticipantTiebreakerProfile(a);
+	const profB = extractParticipantTiebreakerProfile(b);
+
+	if (score > 0) {
+		const missingCountA = Math.max(0, score - profA.concretizedEpochsDesc.length);
+		const missingCountB = Math.max(0, score - profB.concretizedEpochsDesc.length);
+		const paddedA = [
+			...Array.from({ length: missingCountA }, () => Number.POSITIVE_INFINITY),
+			...profA.concretizedEpochsDesc.slice(0, score)
+		];
+		const paddedB = [
+			...Array.from({ length: missingCountB }, () => Number.POSITIVE_INFINITY),
+			...profB.concretizedEpochsDesc.slice(0, score)
+		];
+
+		for (let i = 0; i < score; i += 1) {
+			if (paddedA[i] !== paddedB[i]) {
+				return paddedA[i] < paddedB[i] ? -1 : 1;
+			}
+		}
+	}
+
+	const maxLen = Math.max(profA.allMarkedEpochsAsc.length, profB.allMarkedEpochsAsc.length);
+	for (let i = 0; i < maxLen; i += 1) {
+		const epochA =
+			i < profA.allMarkedEpochsAsc.length
+				? profA.allMarkedEpochsAsc[i]
+				: Number.POSITIVE_INFINITY;
+		const epochB =
+			i < profB.allMarkedEpochsAsc.length
+				? profB.allMarkedEpochsAsc[i]
+				: Number.POSITIVE_INFINITY;
+		if (epochA !== epochB) {
+			return epochA < epochB ? -1 : 1;
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * Subrotina oficial de cálculo do ranking do bingo (CHECKPOINT 4.5):
+ * 1. Total de cards marcados e ocorridos (`eventsMatchedSoFar`, decrescente);
+ * 2. Reivindicação de cartela fechada (`bingoClaimed`, decrescente);
+ * 3. Desempate temporal por `tiebreakerBoardMarkings[10]` (menor epoch relativa vence, cobrindo 0 a 9+ marcações);
+ * 4. Ordem alfabética determinística apenas se houver igualdade absoluta em todos os critérios.
+ *
+ * @param {Array<object>} entries
+ * @returns {Array<object>}
+ */
+export function rankBingoParticipants(entries) {
+	if (!Array.isArray(entries)) return [];
+	return [...entries].sort((a, b) => {
+		const scoreDiff = (b?.eventsMatchedSoFar ?? 0) - (a?.eventsMatchedSoFar ?? 0);
+		if (scoreDiff !== 0) return scoreDiff;
+
+		const claimDiff = Number(Boolean(b?.bingoClaimed)) - Number(Boolean(a?.bingoClaimed));
+		if (claimDiff !== 0) return claimDiff;
+
+		const tiebreakDiff = compareTiebreakerBoardMarkings(a, b);
+		if (tiebreakDiff !== 0) return tiebreakDiff;
+
+		const nameDiff = String(a?.playerName ?? '').localeCompare(
+			String(b?.playerName ?? ''),
+			'pt-BR'
+		);
+		if (nameDiff !== 0) return nameDiff;
+
+		return String(a?.playerId ?? '').localeCompare(String(b?.playerId ?? ''));
+	});
+}
+
+/**
+ * Ordena entradas do placar delegando para a subrotina oficial `rankBingoParticipants`.
  *
  * @param {Array<object>} entries
  */
 export function sortLeaderboardEntries(entries) {
-	return [...entries].sort((a, b) => {
-		const scoreDiff = (b.eventsMatchedSoFar ?? 0) - (a.eventsMatchedSoFar ?? 0);
-		if (scoreDiff !== 0) return scoreDiff;
-		const claimDiff = Number(Boolean(b.bingoClaimed)) - Number(Boolean(a.bingoClaimed));
-		if (claimDiff !== 0) return claimDiff;
-		return String(a.playerName ?? '').localeCompare(String(b.playerName ?? ''), 'pt-BR');
+	return rankBingoParticipants(entries);
+}
+
+function enrichScoresWithResults(scoresList, resultsList) {
+	const resultById = new Map((resultsList ?? []).map((r) => [r.playerId, r]));
+	return (scoresList ?? []).map((s) => {
+		const r = resultById.get(s.playerId);
+		const selectedCardIds =
+			Array.isArray(s.selectedCardIds) && s.selectedCardIds.length > 0
+				? s.selectedCardIds
+				: Array.isArray(r?.selectedCardIds) && r.selectedCardIds.length > 0
+					? r.selectedCardIds
+					: Array.isArray(r?.cardStates)
+						? extractBoardSelectionFromStates(r.cardStates).selectedCardIds
+						: [];
+		const tiebreakerBoardMarkings = normalizeTiebreakerBoardMarkings(
+			Array.isArray(s.tiebreakerBoardMarkings)
+				? s.tiebreakerBoardMarkings
+				: r?.tiebreakerBoardMarkings,
+			PLAYER_BOARD_SIZE
+		);
+		return {
+			...s,
+			selectedCardIds,
+			tiebreakerBoardMarkings
+		};
 	});
 }
 
 function resolveSessionWinners(leaderboard) {
 	if (!Array.isArray(leaderboard) || leaderboard.length === 0) return [];
-	const claimants = leaderboard.filter((entry) => Boolean(entry.bingoClaimed));
-	if (claimants.length > 0) return claimants;
-	const maxScore = leaderboard[0].eventsMatchedSoFar ?? 0;
+	const claimants = rankBingoParticipants(
+		leaderboard.filter((entry) => Boolean(entry.bingoClaimed))
+	);
+	if (claimants.length > 0) {
+		const topClaimant = claimants[0];
+		return claimants.filter((entry) => compareTiebreakerBoardMarkings(topClaimant, entry) === 0);
+	}
+	const ranked = rankBingoParticipants(leaderboard);
+	const top = ranked[0];
+	const maxScore = top?.eventsMatchedSoFar ?? 0;
 	if (maxScore <= 0) return [];
-	return leaderboard.filter((entry) => entry.eventsMatchedSoFar === maxScore);
+	return ranked.filter(
+		(entry) =>
+			(entry.eventsMatchedSoFar ?? 0) === maxScore &&
+			compareTiebreakerBoardMarkings(top, entry) === 0
+	);
 }
 
 function resolveCompletedPlayers(leaderboard, sessionStatus) {
@@ -790,13 +1141,15 @@ export class BingoDatabase {
 				return { initialized: false, sessionId: this.sessionId, data: store.session };
 			}
 
-			const nowIso = new Date().toISOString();
+			const nowMs = Date.now();
+			const nowIso = new Date(nowMs).toISOString();
 			const sessionData = {
 				sessionId: this.sessionId,
 				thresholdDistanceMeters,
 				status: resolvedStatus,
 				occurringEventIds: [],
 				registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({ ...t })),
+				dbInitializedAtMs: nowMs,
 				createdAt: nowIso,
 				updatedAt: nowIso
 			};
@@ -860,6 +1213,7 @@ export class BingoDatabase {
 
 		const batch = writeBatch(this.db);
 		const timestamp = serverTimestamp();
+		const nowMs = Date.now();
 
 		const sessionData = {
 			sessionId: this.sessionId,
@@ -867,6 +1221,7 @@ export class BingoDatabase {
 			status: resolvedStatus,
 			occurringEventIds: [],
 			registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({ ...t })),
+			dbInitializedAtMs: nowMs,
 			createdAt: timestamp,
 			updatedAt: timestamp
 		};
@@ -959,12 +1314,20 @@ export class BingoDatabase {
 	hydrateLocalFallbackSession({
 		status = SESSION_STATUS.LOBBY,
 		thresholdDistanceMeters = 1550,
-		occurringEventIds
+		occurringEventIds,
+		dbInitializedAtMs
 	} = {}) {
 		if (!this.useLocalFallback) return;
 		const store = getOrCreateLocalSessionStore(this.sessionId);
 		const normalizedStatus = normalizeSessionStatus(status) ?? SESSION_STATUS.LOBBY;
-		const nowIso = new Date().toISOString();
+		const nowMs = Date.now();
+		const nowIso = new Date(nowMs).toISOString();
+		const resolvedZeroMs =
+			typeof dbInitializedAtMs === 'number' &&
+			Number.isFinite(dbInitializedAtMs) &&
+			dbInitializedAtMs > 0
+				? Math.round(dbInitializedAtMs)
+				: null;
 		if (!store.session) {
 			store.session = {
 				sessionId: this.sessionId,
@@ -972,6 +1335,7 @@ export class BingoDatabase {
 				status: normalizedStatus,
 				occurringEventIds: Array.isArray(occurringEventIds) ? [...occurringEventIds] : [],
 				registeredTeams: REGISTERED_TOURNAMENT_TEAMS.map((t) => ({ ...t })),
+				dbInitializedAtMs: resolvedZeroMs ?? nowMs,
 				createdAt: nowIso,
 				updatedAt: nowIso
 			};
@@ -979,6 +1343,7 @@ export class BingoDatabase {
 			store.session = {
 				...store.session,
 				status: normalizedStatus,
+				...(resolvedZeroMs ? { dbInitializedAtMs: resolvedZeroMs } : {}),
 				...(Array.isArray(occurringEventIds)
 					? { occurringEventIds: [...occurringEventIds] }
 					: {})
@@ -1026,6 +1391,7 @@ export class BingoDatabase {
 		participantType = PARTICIPANT_TYPE.INDIVIDUAL,
 		teamId = null,
 		markedCardIds = undefined,
+		tiebreakerBoardMarkings = undefined,
 		credentials = null,
 		enforceOriginality = false
 	}) {
@@ -1108,12 +1474,34 @@ export class BingoDatabase {
 				markedCardIds: effectiveMarkedIds,
 				occurringEventIds: store.session?.occurringEventIds ?? []
 			});
+			const nowMs = Date.now();
+			const zeroEpochMs = resolveSessionZeroEpochMs(store.session);
+			const prevSelectedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+				? sortedSelectedIds
+				: Array.isArray(existingPlayer?.selectedCardIds)
+					? existingPlayer.selectedCardIds
+					: extractBoardSelectionFromStates(existingPlayer?.cardStates ?? []).selectedCardIds;
+			const prevMarkedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+				? progress.markedInBoardIds
+				: (existingPlayer?.markedCardIds ?? []);
+			const prevMarkingsForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+				? tiebreakerBoardMarkings
+				: (existingPlayer?.tiebreakerBoardMarkings ?? []);
+			const nextTiebreaker = computeNextTiebreakerBoardMarkings({
+				prevSelectedCardIds: prevSelectedForTiebreaker,
+				prevMarkedCardIds: prevMarkedForTiebreaker,
+				prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
+				nextSelectedCardIds: sortedSelectedIds,
+				nextMarkedCardIds: progress.markedInBoardIds,
+				zeroEpochMs,
+				nowMs
+			});
 			const bingoClaimed =
 				Boolean(existingPlayer?.bingoClaimed) &&
 				progress.boardLength === PLAYER_BOARD_SIZE &&
 				progress.eventsMatchedSoFar === progress.boardLength;
 
-			const nowIso = new Date().toISOString();
+			const nowIso = new Date(nowMs).toISOString();
 			const resultPayload = {
 				playerId,
 				playerName,
@@ -1123,6 +1511,7 @@ export class BingoDatabase {
 				unselectedCardIds,
 				markedCardIds: progress.markedInBoardIds,
 				cardStates: progress.cardStates,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed,
 				credentials: credentials ?? existingPlayer?.credentials ?? null,
 				nameLocked: isParticipantNameLocked(currentStatus),
@@ -1134,8 +1523,10 @@ export class BingoDatabase {
 				playerName,
 				participantType,
 				teamId: teamId ?? null,
+				selectedCardIds: sortedSelectedIds,
 				eventsMatchedSoFar: progress.eventsMatchedSoFar,
 				matchedCardIds: progress.matchedCardIds,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed,
 				updatedAt: nowIso
 			};
@@ -1178,20 +1569,26 @@ export class BingoDatabase {
 			return { result: resultPayload, score: scorePayload };
 		}
 
-		const [sessionSnap, existingResultsSnap] = await Promise.all([
+		const [sessionSnap, existingResultsSnap, existingSelfSnap] = await Promise.all([
 			getDoc(this.sessionRef),
-			enforceOriginality ? getDocs(this.resultsColRef) : Promise.resolve(null)
+			enforceOriginality ? getDocs(this.resultsColRef) : Promise.resolve(null),
+			enforceOriginality ? Promise.resolve(null) : getDoc(this.resultDocRef(playerId))
 		]);
 
 		if (!sessionSnap.exists()) {
 			throw new Error(buildMissingSessionErrorMsg(this.sessionId));
 		}
 
-		const currentStatus = sessionSnap.data().status;
+		const sessionDocData = sessionSnap.data();
+		const currentStatus = sessionDocData.status;
 		const existingDocs = existingResultsSnap
 			? existingResultsSnap.docs.map((d) => d.data())
 			: [];
-		const existingSelf = existingDocs.find((p) => p.playerId === playerId);
+		const existingSelf = enforceOriginality
+			? existingDocs.find((p) => p.playerId === playerId)
+			: existingSelfSnap?.exists()
+				? existingSelfSnap.data()
+				: undefined;
 
 		if (enforceOriginality && participantType === PARTICIPANT_TYPE.INDIVIDUAL) {
 			if (
@@ -1219,9 +1616,29 @@ export class BingoDatabase {
 		const progress = computePlayerBoardProgress({
 			selectedCardIds: sortedSelectedIds,
 			markedCardIds: effectiveMarkedIds,
-			occurringEventIds: sessionSnap.exists()
-				? (sessionSnap.data().occurringEventIds ?? [])
-				: []
+			occurringEventIds: sessionDocData.occurringEventIds ?? []
+		});
+		const nowMs = Date.now();
+		const zeroEpochMs = resolveSessionZeroEpochMs(sessionDocData);
+		const prevSelectedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+			? sortedSelectedIds
+			: Array.isArray(existingSelf?.selectedCardIds)
+				? existingSelf.selectedCardIds
+				: extractBoardSelectionFromStates(existingSelf?.cardStates ?? []).selectedCardIds;
+		const prevMarkedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+			? progress.markedInBoardIds
+			: (existingSelf?.markedCardIds ?? []);
+		const prevMarkingsForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+			? tiebreakerBoardMarkings
+			: (existingSelf?.tiebreakerBoardMarkings ?? []);
+		const nextTiebreaker = computeNextTiebreakerBoardMarkings({
+			prevSelectedCardIds: prevSelectedForTiebreaker,
+			prevMarkedCardIds: prevMarkedForTiebreaker,
+			prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
+			nextSelectedCardIds: sortedSelectedIds,
+			nextMarkedCardIds: progress.markedInBoardIds,
+			zeroEpochMs,
+			nowMs
 		});
 		const bingoClaimed =
 			Boolean(existingSelf?.bingoClaimed) &&
@@ -1240,6 +1657,7 @@ export class BingoDatabase {
 			unselectedCardIds,
 			markedCardIds: progress.markedInBoardIds,
 			cardStates: progress.cardStates,
+			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed,
 			credentials: credentials ?? existingSelf?.credentials ?? null,
 			nameLocked: isParticipantNameLocked(currentStatus),
@@ -1251,8 +1669,10 @@ export class BingoDatabase {
 			playerName,
 			participantType,
 			teamId: teamId ?? null,
+			selectedCardIds: sortedSelectedIds,
 			eventsMatchedSoFar: progress.eventsMatchedSoFar,
 			matchedCardIds: progress.matchedCardIds,
+			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed,
 			updatedAt: timestamp
 		};
@@ -1433,12 +1853,24 @@ export class BingoDatabase {
 			const playerName = existing.playerName ?? playerId;
 			const participantType = existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL;
 			const teamId = existing.teamId ?? null;
-			const nowIso = new Date().toISOString();
+			const nowMs = Date.now();
+			const nowIso = new Date(nowMs).toISOString();
+			const nextTiebreaker = computeNextTiebreakerBoardMarkings({
+				prevSelectedCardIds: prevProgress.selectedCardIds,
+				prevMarkedCardIds: prevProgress.markedInBoardIds,
+				prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
+				nextSelectedCardIds: nextProgress.selectedCardIds,
+				nextMarkedCardIds: nextProgress.markedInBoardIds,
+				zeroEpochMs: resolveSessionZeroEpochMs(store.session),
+				nowMs
+			});
 
 			const updated = {
 				...existing,
+				selectedCardIds: nextProgress.selectedCardIds,
 				markedCardIds: nextProgress.markedInBoardIds,
 				cardStates: nextProgress.cardStates,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed: nextBingoClaimed,
 				updatedAt: nowIso
 			};
@@ -1448,8 +1880,10 @@ export class BingoDatabase {
 				playerName,
 				participantType,
 				teamId,
+				selectedCardIds: nextProgress.selectedCardIds,
 				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 				matchedCardIds: nextProgress.matchedCardIds,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed: nextBingoClaimed,
 				updatedAt: nowIso
 			});
@@ -1577,12 +2011,25 @@ export class BingoDatabase {
 		const participantType = existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL;
 		const teamId = existing.teamId ?? null;
 
+		const nowMs = Date.now();
+		const nextTiebreaker = computeNextTiebreakerBoardMarkings({
+			prevSelectedCardIds: prevProgress.selectedCardIds,
+			prevMarkedCardIds: prevProgress.markedInBoardIds,
+			prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
+			nextSelectedCardIds: nextProgress.selectedCardIds,
+			nextMarkedCardIds: nextProgress.markedInBoardIds,
+			zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
+			nowMs
+		});
+
 		const timestamp = serverTimestamp();
 		const batch = writeBatch(this.db);
 
 		batch.update(this.resultDocRef(playerId), {
+			selectedCardIds: nextProgress.selectedCardIds,
 			markedCardIds: nextProgress.markedInBoardIds,
 			cardStates: nextProgress.cardStates,
+			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed: nextBingoClaimed,
 			updatedAt: timestamp
 		});
@@ -1593,8 +2040,10 @@ export class BingoDatabase {
 				playerName,
 				participantType,
 				teamId,
+				selectedCardIds: nextProgress.selectedCardIds,
 				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 				matchedCardIds: nextProgress.matchedCardIds,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed: nextBingoClaimed,
 				updatedAt: timestamp
 			},
@@ -1666,8 +2115,10 @@ export class BingoDatabase {
 
 		return {
 			...existing,
+			selectedCardIds: nextProgress.selectedCardIds,
 			markedCardIds: nextProgress.markedInBoardIds,
 			cardStates: nextProgress.cardStates,
+			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed: nextBingoClaimed,
 			eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 			matchedCardIds: nextProgress.matchedCardIds,
@@ -1991,11 +2442,21 @@ export class BingoDatabase {
 			playerResult.cardStates ?? []
 		);
 		const selectedSet = new Set(selectedCardIds);
+		const tiebreakerBoardMarkings = normalizeTiebreakerBoardMarkings(
+			playerResult.tiebreakerBoardMarkings,
+			PLAYER_BOARD_SIZE
+		);
+		const slotByCardId = new Map(selectedCardIds.map((id, idx) => [id, idx]));
 
 		const cardsDetailed = snap.cards.map((card) => {
 			const isSelected = selectedSet.has(card.id);
 			const isMarked = markedSet.has(card.id);
 			const hasOccurred = occurringSet.has(card.id);
+			const boardSlotIndex = slotByCardId.has(card.id) ? slotByCardId.get(card.id) : null;
+			const markingEpochMs =
+				boardSlotIndex !== null && isMarked
+					? (tiebreakerBoardMarkings[boardSlotIndex] ?? null)
+					: null;
 			const cardState = Array.isArray(playerResult.cardStates)
 				? playerResult.cardStates[card.id]
 				: CARD_STATE.NOT_IN_BOARD;
@@ -2015,6 +2476,8 @@ export class BingoDatabase {
 				isSelected,
 				isMarked,
 				hasOccurred,
+				boardSlotIndex,
+				markingEpochMs,
 				cardState,
 				situationalCategory
 			};
@@ -2030,6 +2493,7 @@ export class BingoDatabase {
 		return {
 			sessionId: snap.sessionId,
 			sessionStatus: normalizeSessionStatus(snap.session?.status),
+			dbInitializedAtMs: resolveSessionZeroEpochMs(snap.session) || null,
 			playerId: playerResult.playerId,
 			playerName: playerResult.playerName,
 			participantType: playerResult.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
@@ -2040,6 +2504,7 @@ export class BingoDatabase {
 			selectedCardIds,
 			unselectedCardIds,
 			markedCardIds: Array.from(markedSet).sort((a, b) => a - b),
+			tiebreakerBoardMarkings,
 			occurringEventIds: Array.from(occurringSet).sort((a, b) => a - b),
 			chosenCards,
 			unselectedCards,
@@ -2354,9 +2819,20 @@ export class BingoDatabase {
 					});
 				}
 
+				const preservedTiebreaker = computeNextTiebreakerBoardMarkings({
+					prevSelectedCardIds: progress.selectedCardIds,
+					prevMarkedCardIds: progress.markedInBoardIds,
+					prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+					nextSelectedCardIds: progress.selectedCardIds,
+					nextMarkedCardIds: progress.markedInBoardIds,
+					zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+				});
+
 				store.results.set(playerId, {
 					...playerData,
+					selectedCardIds: progress.selectedCardIds,
 					cardStates: progress.cardStates,
+					tiebreakerBoardMarkings: preservedTiebreaker,
 					bingoClaimed: nextBingoClaimed,
 					nameLocked: true,
 					updatedAt: nowIso
@@ -2367,8 +2843,10 @@ export class BingoDatabase {
 					playerName,
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
+					selectedCardIds: progress.selectedCardIds,
 					eventsMatchedSoFar: progress.eventsMatchedSoFar,
 					matchedCardIds: progress.matchedCardIds,
+					tiebreakerBoardMarkings: preservedTiebreaker,
 					bingoClaimed: nextBingoClaimed,
 					updatedAt: nowIso
 				});
@@ -2468,8 +2946,19 @@ export class BingoDatabase {
 				});
 			}
 
+			const preservedTiebreaker = computeNextTiebreakerBoardMarkings({
+				prevSelectedCardIds: progress.selectedCardIds,
+				prevMarkedCardIds: progress.markedInBoardIds,
+				prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+				nextSelectedCardIds: progress.selectedCardIds,
+				nextMarkedCardIds: progress.markedInBoardIds,
+				zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+			});
+
 			batch.update(playerDoc.ref, {
+				selectedCardIds: progress.selectedCardIds,
 				cardStates: progress.cardStates,
+				tiebreakerBoardMarkings: preservedTiebreaker,
 				bingoClaimed: nextBingoClaimed,
 				nameLocked: true,
 				updatedAt: timestamp
@@ -2482,8 +2971,10 @@ export class BingoDatabase {
 					playerName,
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
+					selectedCardIds: progress.selectedCardIds,
 					eventsMatchedSoFar: progress.eventsMatchedSoFar,
 					matchedCardIds: progress.matchedCardIds,
+					tiebreakerBoardMarkings: preservedTiebreaker,
 					bingoClaimed: nextBingoClaimed,
 					updatedAt: timestamp
 				},
@@ -2538,12 +3029,24 @@ export class BingoDatabase {
 	async getLeaderboard() {
 		if (this.useLocalFallback) {
 			const store = getOrCreateLocalSessionStore(this.sessionId);
-			return sortLeaderboardEntries(Array.from(store.scores.values()));
+			return sortLeaderboardEntries(
+				enrichScoresWithResults(
+					Array.from(store.scores.values()),
+					Array.from(store.results.values())
+				)
+			);
 		}
 
-		const scoresQuery = query(this.scoresColRef, orderBy('eventsMatchedSoFar', 'desc'));
-		const snapshot = await getDocs(scoresQuery);
-		return sortLeaderboardEntries(snapshot.docs.map((docSnap) => docSnap.data()));
+		const [scoresSnap, resultsSnap] = await Promise.all([
+			getDocs(query(this.scoresColRef, orderBy('eventsMatchedSoFar', 'desc'))),
+			getDocs(this.resultsColRef)
+		]);
+		return sortLeaderboardEntries(
+			enrichScoresWithResults(
+				scoresSnap.docs.map((docSnap) => docSnap.data()),
+				resultsSnap.docs.map((docSnap) => docSnap.data())
+			)
+		);
 	}
 
 	/**
@@ -2594,7 +3097,9 @@ export class BingoDatabase {
 					? Array.from(store.carding.values()).sort((a, b) => a.id - b.id)
 					: BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] }));
 			const results = Array.from(store.results.values());
-			const leaderboard = sortLeaderboardEntries(Array.from(store.scores.values()));
+			const leaderboard = sortLeaderboardEntries(
+				enrichScoresWithResults(Array.from(store.scores.values()), results)
+			);
 			const winners = resolveSessionWinners(leaderboard);
 			const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 
@@ -2633,7 +3138,12 @@ export class BingoDatabase {
 				? cardsSnap.docs.map((d) => d.data()).sort((a, b) => a.id - b.id)
 				: BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] }));
 		const results = resultsSnap.docs.map((d) => d.data());
-		const leaderboard = sortLeaderboardEntries(scoresSnap.docs.map((d) => d.data()));
+		const leaderboard = sortLeaderboardEntries(
+			enrichScoresWithResults(
+				scoresSnap.docs.map((d) => d.data()),
+				results
+			)
+		);
 		const winners = resolveSessionWinners(leaderboard);
 		const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 		const logs = sortLogsChronologically(logsSnap.docs.map((d) => d.data()));
@@ -2675,8 +3185,11 @@ export class BingoDatabase {
 					normalizeSessionStatus(store.session.status) ?? store.session.status;
 				if (onlyFinished && normalizedStatus !== SESSION_STATUS.FINISHED) continue;
 
-				const leaderboard = sortLeaderboardEntries(Array.from(store.scores.values()));
-				const results = Array.from(store.results.values()).map((r) => {
+				const rawResults = Array.from(store.results.values());
+				const leaderboard = sortLeaderboardEntries(
+					enrichScoresWithResults(Array.from(store.scores.values()), rawResults)
+				);
+				const results = rawResults.map((r) => {
 					const { credentials, ...publicResult } = r;
 					return publicResult;
 				});
@@ -2716,9 +3229,15 @@ export class BingoDatabase {
 				getDocs(collection(this.db, BINGO_COLLECTION, id, SUBCOLLECTIONS.RESULTS))
 			]);
 
-			const leaderboard = sortLeaderboardEntries(scoresSnap.docs.map((d) => d.data()));
-			const results = resultsSnap.docs.map((d) => {
-				const { credentials, ...publicResult } = d.data();
+			const rawResults = resultsSnap.docs.map((d) => d.data());
+			const leaderboard = sortLeaderboardEntries(
+				enrichScoresWithResults(
+					scoresSnap.docs.map((d) => d.data()),
+					rawResults
+				)
+			);
+			const results = rawResults.map((r) => {
+				const { credentials, ...publicResult } = r;
 				return publicResult;
 			});
 			const winners = resolveSessionWinners(leaderboard);
@@ -2784,10 +3303,13 @@ export class BingoDatabase {
 		let initialized = false;
 		let cards = BINGO_CARDS_SEED.map((c) => ({ ...c, cardexcludes: [...c.cardexcludes] }));
 		let results = [];
-		let leaderboard = [];
+		let rawScores = [];
 		let logs = [];
 
 		const emitCombined = () => {
+			const leaderboard = sortLeaderboardEntries(
+				enrichScoresWithResults(rawScores, results)
+			);
 			const winners = resolveSessionWinners(leaderboard);
 			const completedPlayers = resolveCompletedPlayers(leaderboard, session?.status);
 
@@ -2846,7 +3368,7 @@ export class BingoDatabase {
 		const unsubScores = onSnapshot(
 			this.scoresColRef,
 			(snap) => {
-				leaderboard = sortLeaderboardEntries(snap.docs.map((d) => d.data()));
+				rawScores = snap.docs.map((d) => d.data());
 				emitCombined();
 			},
 			handleSnapshotError

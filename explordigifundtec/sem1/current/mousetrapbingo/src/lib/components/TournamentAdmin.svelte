@@ -19,6 +19,10 @@
 		REGISTERED_TOURNAMENT_TEAMS,
 		SESSION_STATUS,
 		createBingoDatabase,
+		extractBoardSelectionFromStates,
+		extractParticipantTiebreakerProfile,
+		formatRelativeMarkingEpoch,
+		normalizeTiebreakerBoardMarkings,
 		validateAdminRegistration
 	} from '$lib/db/bingoDatabase.js';
 	import {isFirebaseConfigured} from '$lib/firebase/client.js';
@@ -1142,6 +1146,12 @@
 					Boolean(entry.bingoClaimed) ||
 					(snapshot.session?.status === SESSION_STATUS.FINISHED &&
 					entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
+					{@const isScoreTied =
+					(idx > 0 && snapshot.leaderboard[idx - 1]?.eventsMatchedSoFar === entry.eventsMatchedSoFar) ||
+					(idx + 1 < snapshot.leaderboard.length &&
+					snapshot.leaderboard[idx + 1]?.eventsMatchedSoFar === entry.eventsMatchedSoFar)}
+					{@const tieProfile = extractParticipantTiebreakerProfile(entry)}
+					{@const formattedDecisiveEpoch = formatRelativeMarkingEpoch(tieProfile.decisiveEpochMs)}
 					<div class="player-score-card {isWinner ? 'player-bingo' : ''}">
 						<div class="player-score-header">
 							<div class="player-rank-info">
@@ -1149,6 +1159,13 @@
 								<div>
 									<strong>{entry.playerName}</strong>
 									<code class="player-id-code">{entry.playerId}</code>
+									{#if formattedDecisiveEpoch}
+									<span
+										class="admin-tiebreak-tag {isScoreTied ? 'tied-active' : ''}"
+										title="Epoch decisiva em tiebreakerBoardMarkings[10]: {tieProfile.decisiveEpochMs} ms desde inicialização do DB">
+										⏱ {isScoreTied ? `Desempate: ${formattedDecisiveEpoch}` : formattedDecisiveEpoch}
+									</span>
+									{/if}
 								</div>
 							</div>
 
@@ -1171,25 +1188,30 @@
 
 						{#if playerResult && Array.isArray(playerResult.cardStates)}
 						{@const playerMarkedSet = new Set(playerResult.markedCardIds ?? [])}
+						{@const playerSelectedSlots = extractBoardSelectionFromStates(playerResult.cardStates).selectedCardIds}
+						{@const playerTiebreaker = normalizeTiebreakerBoardMarkings(playerResult.tiebreakerBoardMarkings, PLAYER_BOARD_SIZE)}
 						<div class="board-states-strip"
 							title="Estado das 20 cartas em results/{entry.playerId}.cardStates">
 							{#each playerResult.cardStates as state, cardId}
 							{#if state !== CARD_STATE.NOT_IN_BOARD}
 							{@const cardMarked = playerMarkedSet.has(cardId)}
 							{@const cardOccurred = occurringSet.has(cardId)}
+							{@const slotIdx = playerSelectedSlots.indexOf(cardId)}
+							{@const slotEpoch = slotIdx >= 0 ? playerTiebreaker[slotIdx] : null}
+							{@const slotEpochFormatted = formatRelativeMarkingEpoch(slotEpoch)}
 							<span class="board-chip {state === CARD_STATE.MATCHED
 														? 'chip-matched'
 														: cardOccurred
 															? 'chip-occurred-unmarked'
 															: cardMarked
 																? 'chip-marked-pending'
-																: 'chip-unmarked'}" title="Carta #{cardId}: {state === CARD_STATE.MATCHED
+																: 'chip-unmarked'}" title="Carta #{cardId}{slotIdx >= 0 ? ` (slot ${slotIdx})` : ''}: {state === CARD_STATE.MATCHED
 														? 'Acerto validado — ocorreu e foi marcada (1)'
 														: cardOccurred
 															? 'Ocorreu na sessão, ainda não marcada pelo participante (0)'
 															: cardMarked
 																? 'Marcada pelo participante, ainda não ocorreu (0)'
-																: 'Na cartela, aguardando (0)'}">
+																: 'Na cartela, aguardando (0)'}{slotEpochFormatted ? ` • Epoch: ${slotEpochFormatted} (${slotEpoch} ms)` : ''}">
 								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : cardOccurred ? '⚡' : cardMarked ? '📌' :
 								''}
 							</span>
@@ -2240,6 +2262,19 @@
 		display: block;
 		font-size: 0.75rem;
 		color: #94a3b8;
+	}
+
+	.admin-tiebreak-tag {
+		display: inline-block;
+		margin-top: 0.15rem;
+		font-size: 0.72rem;
+		color: #93c5fd;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.admin-tiebreak-tag.tied-active {
+		color: #fde047;
+		font-weight: 700;
 	}
 
 	.score-counter-group {

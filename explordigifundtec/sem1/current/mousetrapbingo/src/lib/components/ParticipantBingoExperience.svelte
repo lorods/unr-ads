@@ -18,7 +18,10 @@
 		buildMissingSessionErrorMsg,
 		createBingoDatabase,
 		extractBoardSelectionFromStates,
-		normalizeSessionStatus
+		extractParticipantTiebreakerProfile,
+		formatRelativeMarkingEpoch,
+		normalizeSessionStatus,
+		normalizeTiebreakerBoardMarkings
 	} from '$lib/db/bingoDatabase.js';
 	import {
 		TEAM_ALREADY_REGISTERED_ERROR_MESSAGE,
@@ -323,6 +326,14 @@
 			selectedIds = extracted.selectedCardIds;
 		}
 
+		const sortedSelectedForSlots = [...selectedIds].sort((a, b) => a - b);
+		const slotByCardId = new Map(sortedSelectedForSlots.map((id, idx) => [id, idx]));
+		const recordTiebreaker = hasRecord
+			? normalizeTiebreakerBoardMarkings(
+					currentPlayerRecord.tiebreakerBoardMarkings,
+					PLAYER_BOARD_SIZE
+				)
+			: [];
 		const selectedSet = new Set(selectedIds);
 		const rawMarkedIds =
 			!isViewingAuthenticatedBoard || !nameIsLockedBySession || !hasRecord
@@ -334,6 +345,11 @@
 			const isSelected = selectedSet.has(card.id);
 			const isMarked = markedSet.has(card.id);
 			const hasOccurred = occurringSet.has(card.id);
+			const boardSlotIndex = slotByCardId.has(card.id) ? slotByCardId.get(card.id) : null;
+			const markingEpochMs =
+				hasRecord && isMarked && boardSlotIndex !== null
+					? (recordTiebreaker[boardSlotIndex] ?? null)
+					: null;
 
 			let statusKey = 'unselected_not_occurred';
 			let statusLabel = 'Não selecionado • Não ocorreu';
@@ -361,6 +377,8 @@
 				isSelected,
 				isMarked,
 				hasOccurred,
+				boardSlotIndex,
+				markingEpochMs,
 				statusKey,
 				statusLabel
 			};
@@ -1004,6 +1022,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					thresholdDistanceMeters: snapshot.session?.thresholdDistanceMeters ?? 1550,
 					playerId:
 						dialogMode === 'reaccess'
@@ -1021,6 +1040,7 @@
 						targetType === PARTICIPANT_TYPE.TEAM && chosenTeam ? {...chosenTeam} : null,
 					passwd: cleanPasswd,
 					selectedCardIds: initialBoardForTarget,
+					markedCardIds: initialMarkedForTarget,
 					existingParticipants: effectiveParticipants,
 					storedCredentials:
 						dialogMode === 'reaccess' ? (existingMatch?.credentials ?? null) : null
@@ -1134,6 +1154,9 @@
 							participantType: payload.participantType,
 							teamId: payload.teamId,
 							markedCardIds: resolvedMarkedIds,
+							tiebreakerBoardMarkings:
+								targetExistingRecord?.tiebreakerBoardMarkings ??
+								payload.result?.tiebreakerBoardMarkings,
 							credentials:
 								payload.credentials ??
 								targetExistingRecord?.credentials ??
@@ -1151,6 +1174,9 @@
 					participantType: payload.participantType,
 					teamId: payload.teamId,
 					markedCardIds: resolvedMarkedIds,
+					tiebreakerBoardMarkings:
+						targetExistingRecord?.tiebreakerBoardMarkings ??
+						payload.result?.tiebreakerBoardMarkings,
 					credentials:
 						payload.credentials ??
 						targetExistingRecord?.credentials ??
@@ -1228,6 +1254,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
 					selectedCardIds: sortedCards,
@@ -1381,6 +1408,7 @@
 					sessionId: snapshot.sessionId,
 					sessionInitialized: snapshot.initialized,
 					sessionStatus: currentSessionStatus,
+					dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 					playerId: connectedParticipant.playerId,
 					authToken: connectedParticipant.authToken,
 					selectedCardIds: sortedCards,
@@ -1449,7 +1477,10 @@
 		const occurringBeforeMark = [...(snapshot.session?.occurringEventIds ?? [])];
 		const participantsBeforeMark = (snapshot.results ?? []).map((r) => ({
 			...r,
-			markedCardIds: Array.isArray(r.markedCardIds) ? [...r.markedCardIds] : []
+			markedCardIds: Array.isArray(r.markedCardIds) ? [...r.markedCardIds] : [],
+			tiebreakerBoardMarkings: Array.isArray(r.tiebreakerBoardMarkings)
+				? [...r.tiebreakerBoardMarkings]
+				: undefined
 		}));
 
 		const prevMarked = [...authMarkedCardIds];
@@ -1488,6 +1519,7 @@
 						sessionId: snapshot.sessionId,
 						sessionInitialized: snapshot.initialized,
 						sessionStatus: statusBeforeMark,
+						dbInitializedAtMs: snapshot.session?.dbInitializedAtMs ?? null,
 						occurringEventIds: occurringBeforeMark,
 						playerId: connectedParticipant.playerId,
 						authToken: connectedParticipant.authToken,
@@ -1537,6 +1569,7 @@
 							teamId: 'rolls_rato',
 							cards: [0, 2, 5, 6, 8, 9, 11, 13, 16, 19],
 							marked: [0, 2, 5, 6, 8, 9, 11, 13, 16, 19],
+							tiebreaker: [8200, 14500, 19300, 25100, 31400, 37800, 44200, 51900, 58600, 64100],
 							claimOnLastCard: true
 						},
 						{
@@ -1544,8 +1577,9 @@
 							playerName: 'Tom e Jerry',
 							participantType: PARTICIPANT_TYPE.TEAM,
 							teamId: 'tom_jerry',
-							cards: [1, 2, 4, 6, 8, 10, 12, 13, 15, 18],
-							marked: [2, 6, 8, 13, 15]
+							cards: [1, 2, 5, 6, 8, 9, 12, 13, 15, 18],
+							marked: [2, 5, 6, 8, 9, 13, 15],
+							tiebreaker: [null, 9400, 16800, 22400, 29700, 36100, null, 43500, 49800, null]
 						},
 						{
 							playerId: 'part_relampago_01',
@@ -1553,7 +1587,8 @@
 							participantType: PARTICIPANT_TYPE.INDIVIDUAL,
 							teamId: null,
 							cards: [0, 3, 5, 7, 8, 9, 11, 14, 16, 17],
-							marked: [0, 5, 8, 9, 11, 16, 17]
+							marked: [0, 5, 8, 9, 11, 16, 17],
+							tiebreaker: [12400, null, 18900, null, 24100, 31500, 38200, null, 45600, 57300]
 						}
 					]
 				},
@@ -1611,7 +1646,8 @@
 						selectedCardIds: p.cards,
 						participantType: p.participantType,
 						teamId: p.teamId,
-						markedCardIds: initialMarked
+						markedCardIds: initialMarked,
+						tiebreakerBoardMarkings: Array.isArray(p.tiebreaker) ? p.tiebreaker : undefined
 					});
 				}
 				await sDb.startSession();
@@ -2061,6 +2097,13 @@
 							<div class="card-top-bar">
 								<span class="card-number">#{card.id}</span>
 								<code class="card-alias">{card.alias}</code>
+								{#if card.isMarked && card.markingEpochMs !== null}
+								<span
+									class="epoch-pill"
+									title="Epoch relativa em tiebreakerBoardMarkings[{card.boardSlotIndex}]: {card.markingEpochMs} ms desde a inicialização do DB (desmarcar remove este carimbo)">
+									⏱ {formatRelativeMarkingEpoch(card.markingEpochMs)}
+								</span>
+								{/if}
 								<span class="situation-pill pill-{card.statusKey}">
 									{#if card.isMarked && card.hasOccurred}
 									✓ Marcado e concretizado
@@ -2181,6 +2224,12 @@
 					{@const isBingo =
 					Boolean(entry.bingoClaimed) ||
 					(isSessionFinished && entry.eventsMatchedSoFar >= PLAYER_BOARD_SIZE)}
+					{@const isScoreTied =
+					(idx > 0 && snapshot.leaderboard[idx - 1]?.eventsMatchedSoFar === entry.eventsMatchedSoFar) ||
+					(idx + 1 < snapshot.leaderboard.length &&
+					snapshot.leaderboard[idx + 1]?.eventsMatchedSoFar === entry.eventsMatchedSoFar)}
+					{@const tieProfile = extractParticipantTiebreakerProfile(entry)}
+					{@const formattedDecisiveEpoch = formatRelativeMarkingEpoch(tieProfile.decisiveEpochMs)}
 					<div class="leader-row {isMe ? 'is-me' : ''} {isBingo ? 'is-bingo' : ''}">
 						<div class="leader-info">
 							<span class="leader-rank">#{idx + 1}</span>
@@ -2195,6 +2244,14 @@
 									{entry.participantType === PARTICIPANT_TYPE.TEAM
 									? '🏁 Equipe inscrita'
 									: '👤 Participante avulso'}
+									{#if formattedDecisiveEpoch}
+									•
+									<span
+										class="tiebreak-meta {isScoreTied ? 'is-tied-highlight' : ''}"
+										title="Desempate por tiebreakerBoardMarkings[10] ({tieProfile.decisiveEpochMs} ms desde init do DB — menor epoch garante melhor colocação)">
+										⏱ {isScoreTied ? `Desempate: ${formattedDecisiveEpoch}` : formattedDecisiveEpoch}
+									</span>
+									{/if}
 								</small>
 							</div>
 						</div>
@@ -2328,7 +2385,11 @@
 						</td>
 						<td>
 							{#if card.isMarked}
-							<span class="badge-marked">📌 Marcado</span>
+							<span class="badge-marked">
+								📌 Marcado{card.markingEpochMs !== null
+									? ` (${formatRelativeMarkingEpoch(card.markingEpochMs)})`
+									: ''}
+							</span>
 							{:else}
 							<span class="badge-no">Não marcado</span>
 							{/if}
@@ -2425,12 +2486,21 @@
 				<div class="history-leaderboard-grid">
 					{#each sess.leaderboard as score, idx (score.playerId)}
 					{@const pResult = sess.results.find((r) => r.playerId === score.playerId)}
+					{@const histTieProfile = extractParticipantTiebreakerProfile(score)}
+					{@const histDecisiveEpoch = formatRelativeMarkingEpoch(histTieProfile.decisiveEpochMs)}
+					{@const histScoreTied =
+					(idx > 0 && sess.leaderboard[idx - 1]?.eventsMatchedSoFar === score.eventsMatchedSoFar) ||
+					(idx + 1 < sess.leaderboard.length &&
+					sess.leaderboard[idx + 1]?.eventsMatchedSoFar === score.eventsMatchedSoFar)}
 					<div class="history-player-card">
 						<div class="history-player-top">
 							<span>
 								<strong>#{idx + 1} {score.playerName}</strong>
 								<small>
 									({score.participantType === PARTICIPANT_TYPE.TEAM ? 'Equipe' : 'Avulso'})
+									{#if histDecisiveEpoch && histScoreTied}
+									• <span class="tiebreak-meta is-tied-highlight">⏱ {histDecisiveEpoch}</span>
+									{/if}
 								</small>
 							</span>
 							<span class="score-badge">
@@ -2452,6 +2522,12 @@
 								{pResult.markedCardIds.length > 0
 								? pResult.markedCardIds.map((id) => `#${id}`).join(', ')
 								: 'Nenhum'}
+							</small>
+							{/if}
+							{#if histDecisiveEpoch}
+							<small>
+								Epoch decisiva (<code>tiebreakerBoardMarkings</code>):
+								<strong>{histDecisiveEpoch}</strong> ({histTieProfile.decisiveEpochMs} ms)
 							</small>
 							{/if}
 						</div>
@@ -3271,6 +3347,27 @@
 	.card-alias {
 		color: #38bdf8;
 		font-size: 0.76rem;
+	}
+
+	.epoch-pill {
+		font-size: 0.69rem;
+		font-weight: 700;
+		padding: 0.12rem 0.45rem;
+		border-radius: 999px;
+		background: rgba(148, 163, 184, 0.16);
+		border: 1px solid rgba(148, 163, 184, 0.35);
+		color: #e2e8f0;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.tiebreak-meta {
+		color: #93c5fd;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.tiebreak-meta.is-tied-highlight {
+		color: #fde047;
+		font-weight: 700;
 	}
 
 	.situation-pill {

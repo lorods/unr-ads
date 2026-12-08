@@ -10,7 +10,8 @@ import {
 	buildMissingSessionErrorMsg,
 	createBingoDatabase,
 	extractBoardSelectionFromStates,
-	normalizeSessionStatus
+	normalizeSessionStatus,
+	normalizeTiebreakerBoardMarkings
 } from '$lib/db/bingoDatabase.js';
 import { generateValidCardSelection, validateCardSelection } from '$lib/db/cardingSeed.js';
 import {
@@ -152,7 +153,11 @@ export async function POST({ request }) {
 			thresholdDistanceMeters: Number(body?.thresholdDistanceMeters) || 1550,
 			occurringEventIds: Array.isArray(body?.occurringEventIds)
 				? body.occurringEventIds
-				: undefined
+				: undefined,
+			dbInitializedAtMs:
+				typeof body?.dbInitializedAtMs === 'number' && Number.isFinite(body.dbInitializedAtMs)
+					? body.dbInitializedAtMs
+					: undefined
 		});
 	}
 
@@ -186,7 +191,17 @@ export async function POST({ request }) {
 				(cpSelected.length !== serverExisting.selectedCardIds.length ||
 					cpSelected.some((val, idx) => val !== serverExisting.selectedCardIds[idx]));
 
-			if (serverExisting && !markedDiffers && !selectedDiffers) continue;
+			const cpTiebreaker = normalizeTiebreakerBoardMarkings(
+				cp.tiebreakerBoardMarkings,
+				PLAYER_BOARD_SIZE
+			);
+			const serverTiebreaker = normalizeTiebreakerBoardMarkings(
+				serverExisting?.tiebreakerBoardMarkings,
+				PLAYER_BOARD_SIZE
+			);
+			const tiebreakerDiffers = cpTiebreaker.some((val, idx) => val !== serverTiebreaker[idx]);
+
+			if (serverExisting && !markedDiffers && !selectedDiffers && !tiebreakerDiffers) continue;
 
 			if (
 				cpSelected.length === PLAYER_BOARD_SIZE &&
@@ -203,6 +218,9 @@ export async function POST({ request }) {
 							PARTICIPANT_TYPE.INDIVIDUAL,
 						teamId: cp.teamId ?? serverExisting?.teamId ?? null,
 						markedCardIds: cpMarked,
+						tiebreakerBoardMarkings: Array.isArray(cp.tiebreakerBoardMarkings)
+							? cpTiebreaker
+							: undefined,
 						credentials: cp.credentials ?? serverExisting?.credentials ?? null,
 						enforceOriginality: false
 					});
@@ -429,13 +447,21 @@ export async function POST({ request }) {
 				});
 				initialized = { result: updatedResult, score: null };
 			} else {
+				const resolvedInitialMarks = Array.isArray(existingPlayer?.markedCardIds)
+					? existingPlayer.markedCardIds
+					: Array.isArray(body?.markedCardIds)
+						? body.markedCardIds
+						: [];
 				initialized = await db.initPlayer({
 					playerId: finalPlayerId,
 					playerName: resolvedName,
 					selectedCardIds,
 					participantType,
 					teamId: resolvedTeamId,
-					markedCardIds: existingPlayer?.markedCardIds ?? [],
+					markedCardIds: resolvedInitialMarks,
+					tiebreakerBoardMarkings: Array.isArray(existingPlayer?.tiebreakerBoardMarkings)
+						? existingPlayer.tiebreakerBoardMarkings
+						: undefined,
 					credentials,
 					enforceOriginality: participantType === PARTICIPANT_TYPE.INDIVIDUAL
 				});
