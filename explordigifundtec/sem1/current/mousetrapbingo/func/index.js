@@ -15,6 +15,85 @@ setGlobalOptions({
 const PLAYER_BOARD_SIZE = 10;
 const TOTAL_BINGO_CARDS = 20;
 
+function resolveSessionZeroEpochMs(session) {
+	if (!session || typeof session !== 'object') return 0;
+	if (Number.isFinite(session.dbInitializedAtMs) && session.dbInitializedAtMs > 0) {
+		return Math.round(session.dbInitializedAtMs);
+	}
+	const created = session.createdAt;
+	if (typeof created === 'number' && Number.isFinite(created) && created > 0) {
+		return Math.round(created);
+	}
+	if (typeof created === 'string') {
+		const parsed = Date.parse(created);
+		if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+	}
+	if (created && typeof created === 'object') {
+		if (typeof created.toMillis === 'function') {
+			const ms = created.toMillis();
+			if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+		}
+		if (typeof created.seconds === 'number') {
+			const ms = created.seconds * 1000 + Math.floor((created.nanoseconds ?? 0) / 1e6);
+			if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+		}
+	}
+	return 0;
+}
+
+function normalizeTiebreakerBoardMarkings(rawMarkings, size = PLAYER_BOARD_SIZE) {
+	const source = Array.isArray(rawMarkings) ? rawMarkings : [];
+	return Array.from({ length: size }, (_, idx) => {
+		const val = source[idx];
+		return typeof val === 'number' && Number.isFinite(val) && val >= 0
+			? Math.round(val)
+			: null;
+	});
+}
+
+function reconcileTiebreakerBoardMarkings({
+	prevSelectedCardIds = [],
+	prevMarkedCardIds = [],
+	prevTiebreakerBoardMarkings = [],
+	afterTiebreakerBoardMarkings = undefined,
+	nextSelectedCardIds = [],
+	nextMarkedCardIds = [],
+	zeroEpochMs = 0,
+	nowMs = Date.now()
+} = {}) {
+	const normPrev = normalizeTiebreakerBoardMarkings(prevTiebreakerBoardMarkings);
+	const normAfter = Array.isArray(afterTiebreakerBoardMarkings)
+		? normalizeTiebreakerBoardMarkings(afterTiebreakerBoardMarkings)
+		: null;
+	const prevMarkedSet = new Set(prevMarkedCardIds ?? []);
+	const prevEpochByCardId = new Map();
+
+	for (let i = 0; i < Math.min(PLAYER_BOARD_SIZE, prevSelectedCardIds.length); i += 1) {
+		const cId = prevSelectedCardIds[i];
+		if (Number.isInteger(cId) && prevMarkedSet.has(cId) && normPrev[i] !== null) {
+			prevEpochByCardId.set(cId, normPrev[i]);
+		}
+	}
+
+	const safeZero = Number.isFinite(zeroEpochMs) && zeroEpochMs > 0 ? zeroEpochMs : 0;
+	const relEpoch = Math.max(0, Math.round(nowMs - safeZero));
+	const nextMarkedSet = new Set(nextMarkedCardIds ?? []);
+
+	return Array.from({ length: PLAYER_BOARD_SIZE }, (_, slotIdx) => {
+		const cardId = nextSelectedCardIds[slotIdx];
+		if (!Number.isInteger(cardId) || !nextMarkedSet.has(cardId)) {
+			return null;
+		}
+		if (normAfter && normAfter[slotIdx] !== null) {
+			return normAfter[slotIdx];
+		}
+		if (prevEpochByCardId.has(cardId)) {
+			return prevEpochByCardId.get(cardId);
+		}
+		return relEpoch;
+	});
+}
+
 function evaluateBoardProgress(playerData, markedCardIds, occurringSet) {
 	const selectedSet = new Set();
 	if (Array.isArray(playerData?.cardStates) && playerData.cardStates.length === TOTAL_BINGO_CARDS) {
@@ -28,6 +107,7 @@ function evaluateBoardProgress(playerData, markedCardIds, occurringSet) {
 			}
 		});
 	}
+	const selectedCardIds = Array.from(selectedSet).sort((a, b) => a - b);
 
 	const markedSet = new Set();
 	for (const id of Array.isArray(markedCardIds) ? markedCardIds : []) {
@@ -50,6 +130,7 @@ function evaluateBoardProgress(playerData, markedCardIds, occurringSet) {
 
 	return {
 		boardLength: selectedSet.size,
+		selectedCardIds,
 		markedInBoardIds: Array.from(markedSet).sort((a, b) => a - b),
 		cardStates,
 		matchedCardIds,
@@ -108,9 +189,20 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 			if (statesChanged || claimChanged) {
 				anyResultChanged = true;
 				const playerName = playerData.playerName ?? playerDoc.id;
+				const tiebreakerBoardMarkings = reconcileTiebreakerBoardMarkings({
+					prevSelectedCardIds: progress.selectedCardIds,
+					prevMarkedCardIds: progress.markedInBoardIds,
+					prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+					afterTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+					nextSelectedCardIds: progress.selectedCardIds,
+					nextMarkedCardIds: progress.markedInBoardIds,
+					zeroEpochMs: resolveSessionZeroEpochMs(afterData)
+				});
 
 				batch.update(playerDoc.ref, {
+					selectedCardIds: progress.selectedCardIds,
 					cardStates: progress.cardStates,
+					tiebreakerBoardMarkings,
 					bingoClaimed: nextBingoClaimed,
 					nameLocked: true,
 					updatedAt: timestamp
@@ -124,8 +216,10 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 						playerName,
 						participantType: playerData.participantType ?? 'individual',
 						teamId: playerData.teamId ?? null,
+						selectedCardIds: progress.selectedCardIds,
 						eventsMatchedSoFar: progress.eventsMatchedSoFar,
 						matchedCardIds: progress.matchedCardIds,
+						tiebreakerBoardMarkings,
 						bingoClaimed: nextBingoClaimed,
 						updatedAt: timestamp
 					},
@@ -217,17 +311,36 @@ export const syncScoresOnPlayerMarkUpdated = onDocumentUpdated(
 				filledBoardLength === PLAYER_BOARD_SIZE &&
 				nextProgress.eventsMatchedSoFar === filledBoardLength);
 
+		const nextTiebreaker = reconcileTiebreakerBoardMarkings({
+			prevSelectedCardIds: prevProgress.selectedCardIds,
+			prevMarkedCardIds: prevProgress.markedInBoardIds,
+			prevTiebreakerBoardMarkings: beforeData.tiebreakerBoardMarkings,
+			afterTiebreakerBoardMarkings: afterData.tiebreakerBoardMarkings,
+			nextSelectedCardIds: nextProgress.selectedCardIds,
+			nextMarkedCardIds: nextProgress.markedInBoardIds,
+			zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+		});
+
 		const currentScore = scoreSnap.exists ? scoreSnap.data() : null;
 		const statesSynced = arraysEqual(afterData.cardStates ?? [], nextProgress.cardStates);
+		const tiebreakerSynced = arraysEqual(
+			normalizeTiebreakerBoardMarkings(afterData.tiebreakerBoardMarkings),
+			nextTiebreaker
+		);
 		const scoreSynced =
 			currentScore &&
 			currentScore.eventsMatchedSoFar === nextProgress.eventsMatchedSoFar &&
 			arraysEqual(currentScore.matchedCardIds ?? [], nextProgress.matchedCardIds) &&
+			arraysEqual(
+				normalizeTiebreakerBoardMarkings(currentScore.tiebreakerBoardMarkings),
+				nextTiebreaker
+			) &&
 			Boolean(currentScore.bingoClaimed) === nextBingoClaimed;
 		const statusSynced = !isBingoClaim || sessionData.status === 'finished';
 
 		if (
 			statesSynced &&
+			tiebreakerSynced &&
 			scoreSynced &&
 			statusSynced &&
 			Boolean(afterData.bingoClaimed) === nextBingoClaimed
@@ -240,8 +353,10 @@ export const syncScoresOnPlayerMarkUpdated = onDocumentUpdated(
 		const playerName = afterData.playerName ?? playerId;
 
 		batch.update(event.data.after.ref, {
+			selectedCardIds: nextProgress.selectedCardIds,
 			markedCardIds: nextProgress.markedInBoardIds,
 			cardStates: nextProgress.cardStates,
+			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed: nextBingoClaimed,
 			updatedAt: timestamp
 		});
@@ -253,8 +368,10 @@ export const syncScoresOnPlayerMarkUpdated = onDocumentUpdated(
 				playerName,
 				participantType: afterData.participantType ?? 'individual',
 				teamId: afterData.teamId ?? null,
+				selectedCardIds: nextProgress.selectedCardIds,
 				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 				matchedCardIds: nextProgress.matchedCardIds,
+				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed: nextBingoClaimed,
 				updatedAt: timestamp
 			},
