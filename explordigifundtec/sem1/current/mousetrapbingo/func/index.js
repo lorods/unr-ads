@@ -58,19 +58,27 @@ function reconcileTiebreakerBoardMarkings({
 	afterTiebreakerBoardMarkings = undefined,
 	nextSelectedCardIds = [],
 	nextMarkedCardIds = [],
+	occurringEventIds = [],
 	zeroEpochMs = 0,
-	nowMs = Date.now()
+	nowMs = Date.now(),
+	allowNewMarkEpoch = true
 } = {}) {
 	const normPrev = normalizeTiebreakerBoardMarkings(prevTiebreakerBoardMarkings);
 	const normAfter = Array.isArray(afterTiebreakerBoardMarkings)
 		? normalizeTiebreakerBoardMarkings(afterTiebreakerBoardMarkings)
 		: null;
+	const occurringSet = new Set(occurringEventIds ?? []);
 	const prevMarkedSet = new Set(prevMarkedCardIds ?? []);
 	const prevEpochByCardId = new Map();
 
 	for (let i = 0; i < Math.min(PLAYER_BOARD_SIZE, prevSelectedCardIds.length); i += 1) {
 		const cId = prevSelectedCardIds[i];
-		if (Number.isInteger(cId) && prevMarkedSet.has(cId) && normPrev[i] !== null) {
+		if (
+			Number.isInteger(cId) &&
+			prevMarkedSet.has(cId) &&
+			occurringSet.has(cId) &&
+			normPrev[i] !== null
+		) {
 			prevEpochByCardId.set(cId, normPrev[i]);
 		}
 	}
@@ -81,16 +89,23 @@ function reconcileTiebreakerBoardMarkings({
 
 	return Array.from({ length: PLAYER_BOARD_SIZE }, (_, slotIdx) => {
 		const cardId = nextSelectedCardIds[slotIdx];
-		if (!Number.isInteger(cardId) || !nextMarkedSet.has(cardId)) {
+		if (
+			!Number.isInteger(cardId) ||
+			!nextMarkedSet.has(cardId) ||
+			!occurringSet.has(cardId)
+		) {
 			return null;
-		}
-		if (normAfter && normAfter[slotIdx] !== null) {
-			return normAfter[slotIdx];
 		}
 		if (prevEpochByCardId.has(cardId)) {
 			return prevEpochByCardId.get(cardId);
 		}
-		return relEpoch;
+		if (!prevMarkedSet.has(cardId) && allowNewMarkEpoch) {
+			if (normAfter && normAfter[slotIdx] !== null) {
+				return normAfter[slotIdx];
+			}
+			return relEpoch;
+		}
+		return null;
 	});
 }
 
@@ -183,21 +198,28 @@ export const syncScoresOnOccurringEvents = onDocumentUpdated(
 				progress.boardLength === PLAYER_BOARD_SIZE &&
 				progress.eventsMatchedSoFar === progress.boardLength;
 
+			const tiebreakerBoardMarkings = reconcileTiebreakerBoardMarkings({
+				prevSelectedCardIds: progress.selectedCardIds,
+				prevMarkedCardIds: progress.markedInBoardIds,
+				prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+				afterTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
+				nextSelectedCardIds: progress.selectedCardIds,
+				nextMarkedCardIds: progress.markedInBoardIds,
+				occurringEventIds: nextEvents,
+				zeroEpochMs: resolveSessionZeroEpochMs(afterData),
+				allowNewMarkEpoch: false
+			});
+
 			const statesChanged = !arraysEqual(prevStates, progress.cardStates);
 			const claimChanged = Boolean(playerData.bingoClaimed) !== nextBingoClaimed;
+			const tiebreakerChanged = !arraysEqual(
+				normalizeTiebreakerBoardMarkings(playerData.tiebreakerBoardMarkings),
+				tiebreakerBoardMarkings
+			);
 
-			if (statesChanged || claimChanged) {
+			if (statesChanged || claimChanged || tiebreakerChanged) {
 				anyResultChanged = true;
 				const playerName = playerData.playerName ?? playerDoc.id;
-				const tiebreakerBoardMarkings = reconcileTiebreakerBoardMarkings({
-					prevSelectedCardIds: progress.selectedCardIds,
-					prevMarkedCardIds: progress.markedInBoardIds,
-					prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
-					afterTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
-					nextSelectedCardIds: progress.selectedCardIds,
-					nextMarkedCardIds: progress.markedInBoardIds,
-					zeroEpochMs: resolveSessionZeroEpochMs(afterData)
-				});
 
 				batch.update(playerDoc.ref, {
 					selectedCardIds: progress.selectedCardIds,
@@ -318,7 +340,9 @@ export const syncScoresOnPlayerMarkUpdated = onDocumentUpdated(
 			afterTiebreakerBoardMarkings: afterData.tiebreakerBoardMarkings,
 			nextSelectedCardIds: nextProgress.selectedCardIds,
 			nextMarkedCardIds: nextProgress.markedInBoardIds,
-			zeroEpochMs: resolveSessionZeroEpochMs(sessionData)
+			occurringEventIds: sessionData.occurringEventIds ?? [],
+			zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
+			allowNewMarkEpoch: true
 		});
 
 		const currentScore = scoreSnap.exists ? scoreSnap.data() : null;
