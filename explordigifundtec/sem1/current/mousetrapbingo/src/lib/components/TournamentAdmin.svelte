@@ -1453,12 +1453,18 @@
 	}
 
 	.admin-shell {
+		width: 100%;
 		max-width: 1440px;
 		margin: 0 auto;
-		padding: 1.5rem;
+		padding:
+			clamp(0.85rem, 2.2vw, 1.5rem)
+			max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-right, 0px))
+			max(clamp(1.75rem, 3.5vw, 2.5rem), env(safe-area-inset-bottom, 0px))
+			max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-left, 0px));
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
+		gap: clamp(0.95rem, 2.2vw, 1.5rem);
+		min-height: 100svh;
 	}
 
 	.topbar {
@@ -1470,13 +1476,14 @@
 		background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
 		border: 1px solid #334155;
 		border-radius: 12px;
-		padding: 1.25rem 1.5rem;
+		padding: clamp(0.95rem, 2vw, 1.25rem) clamp(0.95rem, 2.4vw, 1.5rem);
 	}
 
 	.brand {
 		display: flex;
 		align-items: center;
 		gap: 1rem;
+		min-width: 0;
 	}
 
 	.brand-badge {
@@ -1488,13 +1495,16 @@
 		border-radius: 8px;
 		letter-spacing: 0.05em;
 		white-space: nowrap;
+		flex-shrink: 0;
 	}
 
 	h1 {
 		margin: 0;
-		font-size: 1.35rem;
+		font-size: clamp(1.05rem, 2.2vw, 1.35rem);
 		font-weight: 700;
+		line-height: 1.3;
 		color: #f8fafc;
+		overflow-wrap: anywhere;
 	}
 
 	.subtitle {
@@ -1579,6 +1589,7 @@
 		left: 0;
 		right: 0;
 		width: 100%;
+		max-width: 100vw;
 		margin: 0;
 		box-sizing: border-box;
 		z-index: 2000;
@@ -1587,14 +1598,19 @@
 		justify-content: center;
 		gap: 0.5vw;
 		align-items: center;
-		padding: 0.85rem 1.25rem 1.2rem;
-		border-radius: 10px;
+		padding:
+			calc(0.85rem + env(safe-area-inset-top, 0px))
+			max(1.25rem, env(safe-area-inset-right, 0px))
+			1.2rem
+			max(1.25rem, env(safe-area-inset-left, 0px));
+		border-radius: 0 0 10px 10px;
 		font-size: 0.9rem;
 		font-weight: 500;
 	}
 
 	.alert>span {
 		text-align: center;
+		overflow-wrap: anywhere;
 	}
 
 	.alert-info {
@@ -1654,11 +1670,13 @@
 		background: linear-gradient(90deg, rgba(234, 179, 8, 0.25), rgba(34, 197, 94, 0.2));
 		border: 2px solid #eab308;
 		border-radius: 12px;
-		padding: 1rem 1.5rem;
+		padding: clamp(0.85rem, 2vw, 1rem) clamp(0.95rem, 2.4vw, 1.5rem);
+		overflow-wrap: anywhere;
 	}
 
 	.bingo-icon {
 		font-size: 2rem;
+		flex-shrink: 0;
 	}
 
 	.bingo-banner p {
@@ -1670,10 +1688,12 @@
 		background: #1e293b;
 		border: 1px solid #334155;
 		border-radius: 12px;
-		padding: 1.25rem 1.5rem;
+		padding: clamp(0.95rem, 2vw, 1.25rem) clamp(0.95rem, 2.4vw, 1.5rem);
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.panel-header {
@@ -1684,9 +1704,14 @@
 		gap: 1rem;
 	}
 
+	.panel-header>div {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
 	h2 {
 		margin: 0;
-		font-size: 1.1rem;
+		font-size: clamp(0.98rem, 1.8vw, 1.1rem);
 		font-weight: 700;
 		color: #f1f5f9;
 	}
@@ -1768,7 +1793,9 @@
 	}
 
 	.actions-section-divider span {
-		white-space: nowrap;
+		white-space: normal;
+		text-align: center;
+		overflow-wrap: anywhere;
 	}
 
 	.actions-segment-buttons {
@@ -1866,7 +1893,7 @@
 
 	.metrics-strip {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
 		gap: 0.75rem;
 		padding-top: 0.5rem;
 		border-top: 1px solid #334155;
@@ -1879,6 +1906,7 @@
 		padding: 0.65rem 0.85rem;
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 	}
 
 	.metric-label {
@@ -1892,6 +1920,7 @@
 		font-size: 1rem;
 		color: #f8fafc;
 		margin-top: 0.15rem;
+		overflow-wrap: anywhere;
 	}
 
 	.log-toolbar-actions {
@@ -1951,11 +1980,14 @@
 		border-radius: 10px;
 		padding: 0.85rem;
 		max-height: 400px;
+		max-height: min(400px, 55dvh);
 		overflow-y: auto;
 		display: flex;
 		flex-direction: column;
 		gap: 0.6rem;
 		font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.empty-log-state {
@@ -1971,6 +2003,8 @@
 		border-radius: 6px;
 		padding: 0.65rem 0.85rem;
 		font-size: 0.82rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.log-type-session_started {
@@ -2077,6 +2111,11 @@
 		color: #fca5a5;
 	}
 
+	.log-body {
+		min-width: 0;
+		max-width: 100%;
+	}
+
 	.log-message {
 		margin: 0;
 		color: #f1f5f9;
@@ -2086,12 +2125,15 @@
 			BlinkMacSystemFont,
 			sans-serif;
 		font-size: 0.875rem;
+		overflow-wrap: anywhere;
 	}
 
 	.log-details {
 		margin-top: 0.4rem;
 		font-size: 0.75rem;
 		color: #94a3b8;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.log-details summary {
@@ -2104,20 +2146,23 @@
 		padding: 0.6rem;
 		background: #090d16;
 		border-radius: 6px;
+		max-width: 100%;
 		overflow-x: auto;
+		-webkit-overflow-scrolling: touch;
 		color: #cbd5e1;
 	}
 
 	.two-col-grid {
 		display: grid;
-		grid-template-columns: 1.15fr 0.85fr;
+		grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
 		gap: 1.5rem;
 		align-items: start;
+		width: 100%;
 	}
 
-	@media (max-width: 1080px) {
+	@media (orientation: portrait), (max-width: 1080px) {
 		.two-col-grid {
-			grid-template-columns: 1fr;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 
@@ -2125,6 +2170,8 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1.5rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.cards-catalog-list {
@@ -2132,6 +2179,7 @@
 		flex-direction: column;
 		gap: 0.65rem;
 		max-height: 760px;
+		max-height: min(760px, 78dvh);
 		overflow-y: auto;
 		padding-right: 0.25rem;
 	}
@@ -2261,6 +2309,7 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 	}
 
@@ -2268,6 +2317,9 @@
 		display: flex;
 		align-items: center;
 		gap: 0.65rem;
+		min-width: 0;
+		flex: 1 1 auto;
+		overflow-wrap: anywhere;
 	}
 
 	.rank-badge {
@@ -2410,6 +2462,8 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 		font-size: 0.85rem;
 	}
 
@@ -2424,7 +2478,7 @@
 
 	.mini-cards-grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 125px), 1fr));
 		gap: 0.4rem;
 	}
 
@@ -2485,12 +2539,15 @@
 	.connected-admin-badge {
 		display: inline-flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 0.55rem;
+		max-width: 100%;
 		background: #0f172a;
 		border: 1px solid #f59e0b;
 		padding: 0.35rem 0.8rem;
 		border-radius: 8px;
 		font-size: 0.84rem;
+		overflow-wrap: anywhere;
 	}
 
 	.admin-role-tag {
@@ -2538,7 +2595,12 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		padding: 1rem;
+		padding:
+			max(0.75rem, env(safe-area-inset-top, 0px))
+			max(0.75rem, env(safe-area-inset-right, 0px))
+			max(0.75rem, env(safe-area-inset-bottom, 0px))
+			max(0.75rem, env(safe-area-inset-left, 0px));
+		overflow-y: auto;
 		z-index: 1500;
 	}
 
@@ -2546,13 +2608,17 @@
 		background: #1e293b;
 		border: 1px solid #475569;
 		border-radius: 14px;
-		max-width: 580px;
-		width: 100%;
-		padding: 1.5rem;
+		width: min(100%, 580px);
+		max-height: calc(100vh - 1.5rem);
+		max-height: calc(100dvh - 1.5rem);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: clamp(1rem, 2.5vw, 1.5rem);
 		display: flex;
 		flex-direction: column;
-		gap: 1.1rem;
+		gap: 1rem;
 		box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+		margin: auto;
 	}
 
 	.dialog-header {
@@ -2684,5 +2750,200 @@
 		justify-content: flex-end;
 		gap: 0.65rem;
 		margin-top: 0.25rem;
+	}
+
+	/* ========================================================================= */
+	/* RESPONSIVIDADE MULTI-ORIENTAÇÃO (PORTRAIT & LANDSCAPE — CHECKPOINT 5.1)   */
+	/* ========================================================================= */
+	@media (orientation: portrait) {
+		.cards-catalog-list {
+			max-height: min(560px, 65dvh);
+		}
+	}
+
+	@media (orientation: portrait), (max-width: 820px) {
+		.topbar {
+			flex-direction: column;
+			align-items: stretch;
+		}
+
+		.brand {
+			align-items: flex-start;
+		}
+
+		.status-cluster {
+			justify-content: flex-start;
+		}
+
+		.persistence-pill {
+			margin-left: 0;
+		}
+
+		.admin-auth-prompt-card {
+			flex-direction: column;
+			align-items: stretch;
+		}
+
+		.form-row {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	@media (max-width: 640px) {
+		.brand {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0.65rem;
+		}
+
+		.status-cluster {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.55rem;
+		}
+
+		.status-cluster .btn,
+		.persistence-pill,
+		.session-status-badge {
+			width: 100%;
+			justify-content: center;
+			text-align: center;
+		}
+
+		.admin-auth-bar {
+			flex-direction: column;
+			align-items: stretch;
+		}
+
+		.admin-auth-info,
+		.admin-auth-actions,
+		.admin-auth-prompt-buttons {
+			width: 100%;
+		}
+
+		.unauth-warning-pill,
+		.connected-admin-badge {
+			width: 100%;
+			justify-content: center;
+			text-align: center;
+		}
+
+		.admin-auth-actions .btn,
+		.admin-auth-prompt-buttons .btn {
+			flex: 1 1 100%;
+			width: 100%;
+		}
+
+		.bingo-banner {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 0.6rem;
+		}
+
+		.session-config-inline {
+			width: 100%;
+		}
+
+		.session-config-inline label:not(.checkbox-inline) {
+			flex: 1 1 100%;
+			width: 100%;
+		}
+
+		.session-config-inline input[type='text'],
+		.session-config-inline input[type='number'] {
+			width: 100%;
+		}
+
+		.actions-segment-buttons .btn {
+			flex: 1 1 100%;
+			width: 100%;
+		}
+
+		.log-toolbar-actions {
+			width: 100%;
+		}
+
+		.log-toolbar-actions .btn {
+			flex: 1 1 100%;
+			width: 100%;
+		}
+
+		.panel-header>.btn {
+			width: 100%;
+		}
+	}
+
+	@media (max-width: 520px) {
+		.metrics-strip {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.catalog-card-footer .btn,
+		.board-selector-header .btn {
+			width: 100%;
+		}
+
+		.dialog-mode-tabs {
+			grid-template-columns: 1fr;
+		}
+
+		.dialog-actions {
+			flex-direction: column-reverse;
+			align-items: stretch;
+		}
+
+		.dialog-actions .btn {
+			width: 100%;
+		}
+	}
+
+	@media (max-width: 340px) {
+		.metrics-strip {
+			grid-template-columns: 1fr;
+		}
+	}
+
+	@media (orientation: landscape) and (max-height: 600px) {
+		.admin-shell {
+			padding-top: 0.65rem;
+			padding-bottom: 1.5rem;
+			gap: 0.8rem;
+		}
+
+		.topbar,
+		.admin-auth-bar,
+		.card-panel {
+			padding: 0.75rem 1rem;
+		}
+
+		.log-stream {
+			max-height: min(240px, 46dvh);
+		}
+
+		.cards-catalog-list {
+			max-height: min(300px, 56dvh);
+		}
+
+		.modal-backdrop {
+			align-items: flex-start;
+			padding:
+				max(0.5rem, env(safe-area-inset-top, 0px))
+				max(0.75rem, env(safe-area-inset-right, 0px))
+				max(0.5rem, env(safe-area-inset-bottom, 0px))
+				max(0.75rem, env(safe-area-inset-left, 0px));
+		}
+
+		.identity-dialog {
+			max-height: calc(100vh - 1rem);
+			max-height: calc(100dvh - 1rem);
+			padding: 0.9rem 1.15rem;
+			gap: 0.75rem;
+		}
+
+		.admin-security-note {
+			max-height: 26dvh;
+			overflow-y: auto;
+			padding: 0.65rem 0.85rem;
+		}
 	}
 </style>

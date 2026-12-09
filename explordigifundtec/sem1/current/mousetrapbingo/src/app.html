@@ -2,8 +2,43 @@
 <html lang="pt-BR">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<title>Mousetrap Bingo — Administração do Torneio</title>
+		<style>
+			*,
+			*::before,
+			*::after {
+				box-sizing: border-box;
+			}
+
+			html,
+			body {
+				width: 100%;
+				max-width: 100%;
+				margin: 0;
+				padding: 0;
+				overflow-x: hidden;
+				overflow-x: clip;
+				-webkit-text-size-adjust: 100%;
+				text-size-adjust: 100%;
+			}
+
+			img,
+			svg,
+			video,
+			canvas {
+				max-width: 100%;
+				height: auto;
+			}
+
+			button,
+			input,
+			select,
+			textarea {
+				font: inherit;
+				max-width: 100%;
+			}
+		</style>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
