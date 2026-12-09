@@ -201,7 +201,25 @@ export async function POST({ request }) {
 			);
 			const tiebreakerDiffers = cpTiebreaker.some((val, idx) => val !== serverTiebreaker[idx]);
 
-			if (serverExisting && !markedDiffers && !selectedDiffers && !tiebreakerDiffers) continue;
+			const cpPremature = Array.isArray(cp.prematureMarkedCardIds)
+				? cp.prematureMarkedCardIds
+				: [];
+			const serverPremature = Array.isArray(serverExisting?.prematureMarkedCardIds)
+				? serverExisting.prematureMarkedCardIds
+				: [];
+			const prematureDiffers =
+				cpPremature.length !== serverPremature.length ||
+				cpPremature.some((val, idx) => val !== serverPremature[idx]);
+
+			if (
+				serverExisting &&
+				!markedDiffers &&
+				!selectedDiffers &&
+				!tiebreakerDiffers &&
+				!prematureDiffers
+			) {
+				continue;
+			}
 
 			if (
 				cpSelected.length === PLAYER_BOARD_SIZE &&
@@ -218,6 +236,9 @@ export async function POST({ request }) {
 							PARTICIPANT_TYPE.INDIVIDUAL,
 						teamId: cp.teamId ?? serverExisting?.teamId ?? null,
 						markedCardIds: cpMarked,
+						prematureMarkedCardIds: Array.isArray(cp.prematureMarkedCardIds)
+							? cpPremature
+							: undefined,
 						tiebreakerBoardMarkings: Array.isArray(cp.tiebreakerBoardMarkings)
 							? cpTiebreaker
 							: undefined,
@@ -452,6 +473,11 @@ export async function POST({ request }) {
 					: Array.isArray(body?.markedCardIds)
 						? body.markedCardIds
 						: [];
+				const resolvedInitialPremature = Array.isArray(existingPlayer?.prematureMarkedCardIds)
+					? existingPlayer.prematureMarkedCardIds
+					: Array.isArray(body?.prematureMarkedCardIds)
+						? body.prematureMarkedCardIds
+						: undefined;
 				initialized = await db.initPlayer({
 					playerId: finalPlayerId,
 					playerName: resolvedName,
@@ -459,6 +485,7 @@ export async function POST({ request }) {
 					participantType,
 					teamId: resolvedTeamId,
 					markedCardIds: resolvedInitialMarks,
+					prematureMarkedCardIds: resolvedInitialPremature,
 					tiebreakerBoardMarkings: Array.isArray(existingPlayer?.tiebreakerBoardMarkings)
 						? existingPlayer.tiebreakerBoardMarkings
 						: undefined,

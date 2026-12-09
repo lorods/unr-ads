@@ -1188,36 +1188,57 @@
 
 						{#if playerResult && Array.isArray(playerResult.cardStates)}
 						{@const playerMarkedSet = new Set(playerResult.markedCardIds ?? [])}
+						{@const playerPrematureSet = new Set(playerResult.prematureMarkedCardIds ?? [])}
 						{@const playerSelectedSlots = extractBoardSelectionFromStates(playerResult.cardStates).selectedCardIds}
 						{@const playerTiebreaker = normalizeTiebreakerBoardMarkings(playerResult.tiebreakerBoardMarkings, PLAYER_BOARD_SIZE)}
+						{@const prematureOccurredIds = playerSelectedSlots.filter((cId) => playerMarkedSet.has(cId) && occurringSet.has(cId) && (playerPrematureSet.has(cId) || playerResult.cardStates[cId] === CARD_STATE.UNMARKED))}
 						<div class="board-states-strip"
 							title="Estado das 20 cartas em results/{entry.playerId}.cardStates">
 							{#each playerResult.cardStates as state, cardId}
 							{#if state !== CARD_STATE.NOT_IN_BOARD}
 							{@const cardMarked = playerMarkedSet.has(cardId)}
 							{@const cardOccurred = occurringSet.has(cardId)}
+							{@const isPrematureOccurred = state !== CARD_STATE.MATCHED && cardMarked && cardOccurred}
 							{@const slotIdx = playerSelectedSlots.indexOf(cardId)}
-							{@const slotEpoch = slotIdx >= 0 && cardMarked && cardOccurred ? playerTiebreaker[slotIdx] : null}
+							{@const slotEpoch = slotIdx >= 0 && state === CARD_STATE.MATCHED ? playerTiebreaker[slotIdx] : null}
 							{@const slotEpochFormatted = formatRelativeMarkingEpoch(slotEpoch)}
 							<span class="board-chip {state === CARD_STATE.MATCHED
 														? 'chip-matched'
-														: cardOccurred
-															? 'chip-occurred-unmarked'
-															: cardMarked
-																? 'chip-marked-pending'
-																: 'chip-unmarked'}" title="Carta #{cardId}{slotIdx >= 0 ? ` (slot ${slotIdx})` : ''}: {state === CARD_STATE.MATCHED
-														? 'Acerto validado — ocorreu e foi marcada (1)'
-														: cardOccurred
-															? 'Ocorreu na sessão, ainda não marcada pelo participante (0)'
-															: cardMarked
-																? 'Marcada pelo participante, ainda não ocorreu (0)'
-																: 'Na cartela, aguardando (0)'}{slotEpochFormatted ? ` • Epoch: ${slotEpochFormatted} (${slotEpoch} ms)` : ''}">
-								#{cardId} {state === CARD_STATE.MATCHED ? '✓' : cardOccurred ? '⚡' : cardMarked ? '📌' :
-								''}
+														: isPrematureOccurred
+															? 'chip-premature-occurred'
+															: cardOccurred
+																? 'chip-occurred-unmarked'
+																: cardMarked
+																	? 'chip-marked-pending'
+																	: 'chip-unmarked'}" title="Carta #{cardId}{slotIdx >= 0 ? ` (slot ${slotIdx})` : ''}: {state === CARD_STATE.MATCHED
+														? 'Acerto validado — ocorreu e foi marcada após a ocorrência (1)'
+														: isPrematureOccurred
+															? 'Marcação precoce SEM EFEITO — marcada antes da ocorrência do evento (0); requer desmarcar e remarcar pelo participante'
+															: cardOccurred
+																? 'Ocorreu na sessão, ainda não marcada pelo participante (0)'
+																: cardMarked
+																	? 'Marcação precoce (sem efeito) — evento ainda não ocorreu na sessão (0)'
+																	: 'Na cartela, aguardando (0)'}{slotEpochFormatted ? ` • Epoch: ${slotEpochFormatted} (${slotEpoch} ms)` : ''}">
+								#{cardId} {state === CARD_STATE.MATCHED
+									? '✓'
+									: isPrematureOccurred
+										? '⚠️'
+										: cardOccurred
+											? '⚡'
+											: cardMarked
+												? '📌'
+												: ''}
 							</span>
 							{/if}
 							{/each}
 						</div>
+						{#if prematureOccurredIds.length > 0}
+						<small class="admin-premature-note">
+							⚠️ Marcação precoce sem efeito em evento já ocorrido:
+							<strong>{prematureOccurredIds.map((id) => `#${id}`).join(', ')}</strong>
+							(o participante precisa desmarcar e marcar novamente para validar).
+						</small>
+						{/if}
 						{/if}
 					</div>
 					{/each}
@@ -2332,6 +2353,19 @@
 		background: rgba(34, 197, 94, 0.2);
 		color: #4ade80;
 		border: 1px solid rgba(34, 197, 94, 0.4);
+	}
+
+	.chip-premature-occurred {
+		background: rgba(244, 63, 94, 0.2);
+		color: #fda4af;
+		border: 1px solid rgba(244, 63, 94, 0.48);
+	}
+
+	.admin-premature-note {
+		display: block;
+		margin-top: 0.35rem;
+		font-size: 0.75rem;
+		color: #fda4af;
 	}
 
 	.chip-occurred-unmarked {

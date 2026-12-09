@@ -265,10 +265,25 @@ function reconcileRestoredLocalStore(store) {
 		? store.session.occurringEventIds
 		: [];
 	for (const [playerId, playerData] of store.results.entries()) {
+		const selectedIdsForReconcile =
+			Array.isArray(playerData.cardStates) && playerData.cardStates.length === TOTAL_BINGO_CARDS
+				? extractBoardSelectionFromStates(playerData.cardStates).selectedCardIds
+				: (playerData.selectedCardIds ?? []);
+		const rawPremature =
+			playerData.prematureMarkedCardIds ?? playerData.ineffectiveMarkedCardIds;
+		const reconciledPremature = reconcilePrematureMarkedCardIds({
+			selectedCardIds: selectedIdsForReconcile,
+			prevMarkedCardIds: playerData.markedCardIds ?? [],
+			prevPrematureMarkedCardIds: rawPremature,
+			prevCardStates: playerData.cardStates,
+			nextMarkedCardIds: playerData.markedCardIds ?? [],
+			occurringEventIds: occurringIds
+		});
 		const progress = computePlayerBoardProgress({
 			cardStates: playerData.cardStates,
 			selectedCardIds: playerData.selectedCardIds,
 			markedCardIds: playerData.markedCardIds ?? [],
+			prematureMarkedCardIds: reconciledPremature,
 			occurringEventIds: occurringIds
 		});
 		const prevScore = store.scores.get(playerId) ?? {};
@@ -277,23 +292,27 @@ function reconcileRestoredLocalStore(store) {
 			: prevScore.tiebreakerBoardMarkings;
 		const normalizedRaw = normalizeTiebreakerBoardMarkings(rawTiebreaker, PLAYER_BOARD_SIZE);
 		const occurringSet = new Set(occurringIds);
-		const markedSet = new Set(progress.markedInBoardIds);
+		const effectiveMarkedSet = new Set(progress.effectiveMarkedInBoardIds);
 		const tiebreakerBoardMarkings = Array.from({ length: PLAYER_BOARD_SIZE }, (_, slotIdx) => {
 			const cardId = progress.selectedCardIds[slotIdx];
 			if (
 				!Number.isInteger(cardId) ||
-				!markedSet.has(cardId) ||
+				!effectiveMarkedSet.has(cardId) ||
 				!occurringSet.has(cardId)
 			) {
 				return null;
 			}
 			return normalizedRaw[slotIdx];
 		});
-		const bingoClaimed = Boolean(playerData.bingoClaimed);
+		const bingoClaimed =
+			Boolean(playerData.bingoClaimed) &&
+			progress.boardLength === PLAYER_BOARD_SIZE &&
+			progress.eventsMatchedSoFar === progress.boardLength;
 		store.results.set(playerId, {
 			...playerData,
 			selectedCardIds: progress.selectedCardIds,
 			markedCardIds: progress.markedInBoardIds,
+			prematureMarkedCardIds: progress.prematureMarkedCardIds,
 			cardStates: progress.cardStates,
 			tiebreakerBoardMarkings,
 			bingoClaimed
@@ -306,10 +325,11 @@ function reconcileRestoredLocalStore(store) {
 				playerData.participantType ?? prevScore.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 			teamId: playerData.teamId ?? prevScore.teamId ?? null,
 			selectedCardIds: progress.selectedCardIds,
+			prematureMarkedCardIds: progress.prematureMarkedCardIds,
 			eventsMatchedSoFar: progress.eventsMatchedSoFar,
 			matchedCardIds: progress.matchedCardIds,
 			tiebreakerBoardMarkings,
-			bingoClaimed: Boolean(prevScore.bingoClaimed || bingoClaimed),
+			bingoClaimed,
 			updatedAt: prevScore.updatedAt ?? playerData.updatedAt ?? null
 		});
 	}
@@ -493,20 +513,105 @@ export function extractBoardSelectionFromStates(cardStates) {
 }
 
 /**
- * Calcula `cardStates`, `matchedCardIds` e `eventsMatchedSoFar` para a cartela de um participante
- * com base nas cartas selecionadas na cartela, nas marcações feitas pelo participante e nas
- * ocorrências registradas na sessão.
+ * Reconcilia o conjunto ordenado `prematureMarkedCardIds` (marcações precoces / sem efeito,
+ * feitas quando o `cardId` ainda não constava em `occurringEventIds`).
+ *
+ * Regras (CHECKPOINT 4.6):
+ * - Desmarcar um card remove-o de `markedCardIds` e também de `prematureMarkedCardIds`;
+ * - Toda marcação sobre um card cujo evento ainda NÃO consta em `occurringEventIds` no instante
+ *   da marcação entra em `prematureMarkedCardIds`;
+ * - Um card já presente em `prevPrematureMarkedCardIds` que permaneça marcado continua em
+ *   `prematureMarkedCardIds` mesmo após o evento passar a constar em `occurringEventIds`, até
+ *   que o participante o desmarque e marque novamente após a ocorrência.
+ *
+ * @param {object} [params]
+ * @param {Iterable<number> | null} [params.selectedCardIds=null]
+ * @param {Iterable<number>} [params.prevMarkedCardIds=[]]
+ * @param {Iterable<number> | undefined} [params.prevPrematureMarkedCardIds=undefined]
+ * @param {number[] | undefined} [params.prevCardStates=undefined]
+ * @param {Iterable<number>} [params.nextMarkedCardIds=[]]
+ * @param {Iterable<number>} [params.occurringEventIds=[]]
+ * @returns {number[]}
+ */
+export function reconcilePrematureMarkedCardIds({
+	selectedCardIds = null,
+	prevMarkedCardIds = [],
+	prevPrematureMarkedCardIds = undefined,
+	prevCardStates = undefined,
+	nextMarkedCardIds = [],
+	occurringEventIds = []
+} = {}) {
+	const hasSelectedConstraint = selectedCardIds !== null && selectedCardIds !== undefined;
+	const selectedSet = hasSelectedConstraint ? new Set(selectedCardIds) : null;
+	const isAllowedCard = (id) =>
+		Number.isInteger(id) &&
+		id >= 0 &&
+		id < TOTAL_BINGO_CARDS &&
+		(!selectedSet || selectedSet.has(id));
+
+	const occurringSet = new Set(occurringEventIds ?? []);
+	const prevPrematureSet = new Set();
+
+	if (Array.isArray(prevPrematureMarkedCardIds)) {
+		for (const id of prevPrematureMarkedCardIds) {
+			if (Number.isInteger(id) && id >= 0 && id < TOTAL_BINGO_CARDS) {
+				prevPrematureSet.add(id);
+			}
+		}
+	} else if (prevPrematureMarkedCardIds && typeof prevPrematureMarkedCardIds[Symbol.iterator] === 'function') {
+		for (const id of prevPrematureMarkedCardIds) {
+			if (Number.isInteger(id) && id >= 0 && id < TOTAL_BINGO_CARDS) {
+				prevPrematureSet.add(id);
+			}
+		}
+	} else {
+		// Inferência para documentos legados sem o campo explícito `prematureMarkedCardIds`
+		for (const id of prevMarkedCardIds ?? []) {
+			if (!Number.isInteger(id) || id < 0 || id >= TOTAL_BINGO_CARDS) continue;
+			if (!occurringSet.has(id)) {
+				prevPrematureSet.add(id);
+			} else if (
+				Array.isArray(prevCardStates) &&
+				prevCardStates.length === TOTAL_BINGO_CARDS &&
+				prevCardStates[id] === CARD_STATE.UNMARKED
+			) {
+				prevPrematureSet.add(id);
+			}
+		}
+	}
+
+	const nextPrematureSet = new Set();
+	for (const id of nextMarkedCardIds ?? []) {
+		if (!isAllowedCard(id)) continue;
+		if (!occurringSet.has(id) || prevPrematureSet.has(id)) {
+			nextPrematureSet.add(id);
+		}
+	}
+
+	return Array.from(nextPrematureSet).sort((a, b) => a - b);
+}
+
+/**
+ * Calcula `cardStates`, `matchedCardIds`, `prematureMarkedCardIds` e `eventsMatchedSoFar`
+ * para a cartela de um participante com base nas cartas selecionadas, nas marcações feitas,
+ * nas marcações precoces/sem efeito e nas ocorrências registradas na sessão.
+ *
+ * Marcações precoces (`prematureMarkedCardIds`) NÃO produzem efeito quando o evento ocorre
+ * posteriormente: `cardStates[id]` permanece `0` (`CARD_STATE.UNMARKED`) até que o participante
+ * desmarque e remarque o card após a ocorrência.
  *
  * @param {object} params
  * @param {number[]} [params.cardStates]
  * @param {number[]} [params.selectedCardIds]
  * @param {Iterable<number>} [params.markedCardIds]
+ * @param {Iterable<number>} [params.prematureMarkedCardIds]
  * @param {Iterable<number>} [params.occurringEventIds]
  */
 export function computePlayerBoardProgress({
 	cardStates,
 	selectedCardIds,
 	markedCardIds = [],
+	prematureMarkedCardIds = [],
 	occurringEventIds = []
 } = {}) {
 	let resolvedSelectedIds = [];
@@ -520,16 +625,27 @@ export function computePlayerBoardProgress({
 
 	const selectedSet = new Set(resolvedSelectedIds);
 	const occurringSet = new Set(occurringEventIds ?? []);
+	const rawPrematureSet = new Set(
+		Array.from(prematureMarkedCardIds ?? []).filter((id) => Number.isInteger(id))
+	);
 	const markedInBoardSet = new Set();
+	const prematureInBoardSet = new Set();
+	const effectiveMarkedInBoardSet = new Set();
+
 	for (const id of markedCardIds ?? []) {
 		if (Number.isInteger(id) && selectedSet.has(id)) {
 			markedInBoardSet.add(id);
+			if (!occurringSet.has(id) || rawPrematureSet.has(id)) {
+				prematureInBoardSet.add(id);
+			} else {
+				effectiveMarkedInBoardSet.add(id);
+			}
 		}
 	}
 
 	const nextCardStates = Array.from({ length: TOTAL_BINGO_CARDS }, (_, id) => {
 		if (!selectedSet.has(id)) return CARD_STATE.NOT_IN_BOARD;
-		return occurringSet.has(id) && markedInBoardSet.has(id)
+		return occurringSet.has(id) && effectiveMarkedInBoardSet.has(id)
 			? CARD_STATE.MATCHED
 			: CARD_STATE.UNMARKED;
 	});
@@ -541,9 +657,17 @@ export function computePlayerBoardProgress({
 		}
 	}
 
+	const prematureSorted = Array.from(prematureInBoardSet).sort((a, b) => a - b);
+	const prematureMarkedAndOccurredIds = prematureSorted.filter((id) => occurringSet.has(id));
+	const prematureMarkedPendingIds = prematureSorted.filter((id) => !occurringSet.has(id));
+
 	return {
 		selectedCardIds: resolvedSelectedIds,
 		markedInBoardIds: Array.from(markedInBoardSet).sort((a, b) => a - b),
+		prematureMarkedCardIds: prematureSorted,
+		effectiveMarkedInBoardIds: Array.from(effectiveMarkedInBoardSet).sort((a, b) => a - b),
+		prematureMarkedAndOccurredIds,
+		prematureMarkedPendingIds,
 		cardStates: nextCardStates,
 		matchedCardIds,
 		eventsMatchedSoFar: matchedCardIds.length,
@@ -667,9 +791,11 @@ export function formatRelativeMarkingEpoch(epochMs) {
 export function computeNextTiebreakerBoardMarkings({
 	prevSelectedCardIds = [],
 	prevMarkedCardIds = [],
+	prevPrematureMarkedCardIds = [],
 	prevTiebreakerBoardMarkings = [],
 	nextSelectedCardIds = [],
 	nextMarkedCardIds = [],
+	nextPrematureMarkedCardIds = [],
 	occurringEventIds = [],
 	zeroEpochMs = 0,
 	nowMs = Date.now(),
@@ -681,6 +807,8 @@ export function computeNextTiebreakerBoardMarkings({
 	);
 	const occurringSet = new Set(occurringEventIds ?? []);
 	const prevMarkedSet = new Set(prevMarkedCardIds ?? []);
+	const prevPrematureSet = new Set(prevPrematureMarkedCardIds ?? []);
+	const nextPrematureSet = new Set(nextPrematureMarkedCardIds ?? []);
 	const prevEpochByCardId = new Map();
 
 	if (Array.isArray(prevSelectedCardIds)) {
@@ -694,6 +822,7 @@ export function computeNextTiebreakerBoardMarkings({
 			if (
 				Number.isInteger(cardId) &&
 				prevMarkedSet.has(cardId) &&
+				!prevPrematureSet.has(cardId) &&
 				occurringSet.has(cardId) &&
 				prevEpoch !== null
 			) {
@@ -717,12 +846,16 @@ export function computeNextTiebreakerBoardMarkings({
 			if (
 				!Number.isInteger(cardId) ||
 				!nextMarkedSet.has(cardId) ||
+				nextPrematureSet.has(cardId) ||
 				!occurringSet.has(cardId)
 			) {
 				nextTiebreaker[slotIdx] = null;
 			} else if (prevEpochByCardId.has(cardId)) {
 				nextTiebreaker[slotIdx] = prevEpochByCardId.get(cardId);
-			} else if (!prevMarkedSet.has(cardId) && allowNewMarkEpoch) {
+			} else if (
+				(!prevMarkedSet.has(cardId) || prevPrematureSet.has(cardId)) &&
+				allowNewMarkEpoch
+			) {
 				nextTiebreaker[slotIdx] = relEpoch;
 			} else {
 				nextTiebreaker[slotIdx] = null;
@@ -874,6 +1007,11 @@ function enrichScoresWithResults(scoresList, resultsList) {
 					: Array.isArray(r?.cardStates)
 						? extractBoardSelectionFromStates(r.cardStates).selectedCardIds
 						: [];
+		const prematureMarkedCardIds = Array.isArray(r?.prematureMarkedCardIds)
+			? r.prematureMarkedCardIds
+			: Array.isArray(s.prematureMarkedCardIds)
+				? s.prematureMarkedCardIds
+				: [];
 		const tiebreakerBoardMarkings = normalizeTiebreakerBoardMarkings(
 			Array.isArray(s.tiebreakerBoardMarkings)
 				? s.tiebreakerBoardMarkings
@@ -883,6 +1021,7 @@ function enrichScoresWithResults(scoresList, resultsList) {
 		return {
 			...s,
 			selectedCardIds,
+			prematureMarkedCardIds,
 			tiebreakerBoardMarkings
 		};
 	});
@@ -1403,6 +1542,7 @@ export class BingoDatabase {
 		participantType = PARTICIPANT_TYPE.INDIVIDUAL,
 		teamId = null,
 		markedCardIds = undefined,
+		prematureMarkedCardIds = undefined,
 		tiebreakerBoardMarkings = undefined,
 		credentials = null,
 		enforceOriginality = false
@@ -1478,13 +1618,31 @@ export class BingoDatabase {
 				}
 			}
 
+			const occurringIds = store.session?.occurringEventIds ?? [];
 			const effectiveMarkedIds = hasExplicitMarkedCards
 				? cleanMarkedCardIds
 				: (existingPlayer?.markedCardIds ?? []);
+			const rawPrevPremature = Array.isArray(prematureMarkedCardIds)
+				? prematureMarkedCardIds
+				: existingPlayer
+					? (existingPlayer.prematureMarkedCardIds ?? existingPlayer.ineffectiveMarkedCardIds)
+					: [];
+			const prevMarkedForPremature = Array.isArray(prematureMarkedCardIds)
+				? effectiveMarkedIds
+				: (existingPlayer?.markedCardIds ?? []);
+			const reconciledPrematureIds = reconcilePrematureMarkedCardIds({
+				selectedCardIds: sortedSelectedIds,
+				prevMarkedCardIds: prevMarkedForPremature,
+				prevPrematureMarkedCardIds: rawPrevPremature,
+				prevCardStates: existingPlayer?.cardStates,
+				nextMarkedCardIds: effectiveMarkedIds,
+				occurringEventIds: occurringIds
+			});
 			const progress = computePlayerBoardProgress({
 				selectedCardIds: sortedSelectedIds,
 				markedCardIds: effectiveMarkedIds,
-				occurringEventIds: store.session?.occurringEventIds ?? []
+				prematureMarkedCardIds: reconciledPrematureIds,
+				occurringEventIds: occurringIds
 			});
 			const nowMs = Date.now();
 			const zeroEpochMs = resolveSessionZeroEpochMs(store.session);
@@ -1496,16 +1654,23 @@ export class BingoDatabase {
 			const prevMarkedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
 				? progress.markedInBoardIds
 				: (existingPlayer?.markedCardIds ?? []);
+			const prevPrematureForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+				? progress.prematureMarkedCardIds
+				: Array.isArray(existingPlayer?.prematureMarkedCardIds)
+					? existingPlayer.prematureMarkedCardIds
+					: [];
 			const prevMarkingsForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
 				? tiebreakerBoardMarkings
 				: (existingPlayer?.tiebreakerBoardMarkings ?? []);
 			const nextTiebreaker = computeNextTiebreakerBoardMarkings({
 				prevSelectedCardIds: prevSelectedForTiebreaker,
 				prevMarkedCardIds: prevMarkedForTiebreaker,
+				prevPrematureMarkedCardIds: prevPrematureForTiebreaker,
 				prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
 				nextSelectedCardIds: sortedSelectedIds,
 				nextMarkedCardIds: progress.markedInBoardIds,
-				occurringEventIds: store.session?.occurringEventIds ?? [],
+				nextPrematureMarkedCardIds: progress.prematureMarkedCardIds,
+				occurringEventIds: occurringIds,
 				zeroEpochMs,
 				nowMs
 			});
@@ -1523,6 +1688,7 @@ export class BingoDatabase {
 				selectedCardIds: sortedSelectedIds,
 				unselectedCardIds,
 				markedCardIds: progress.markedInBoardIds,
+				prematureMarkedCardIds: progress.prematureMarkedCardIds,
 				cardStates: progress.cardStates,
 				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed,
@@ -1537,6 +1703,7 @@ export class BingoDatabase {
 				participantType,
 				teamId: teamId ?? null,
 				selectedCardIds: sortedSelectedIds,
+				prematureMarkedCardIds: progress.prematureMarkedCardIds,
 				eventsMatchedSoFar: progress.eventsMatchedSoFar,
 				matchedCardIds: progress.matchedCardIds,
 				tiebreakerBoardMarkings: nextTiebreaker,
@@ -1623,13 +1790,31 @@ export class BingoDatabase {
 			}
 		}
 
+		const occurringIds = sessionDocData.occurringEventIds ?? [];
 		const effectiveMarkedIds = hasExplicitMarkedCards
 			? cleanMarkedCardIds
 			: (existingSelf?.markedCardIds ?? []);
+		const rawPrevPremature = Array.isArray(prematureMarkedCardIds)
+			? prematureMarkedCardIds
+			: existingSelf
+				? (existingSelf.prematureMarkedCardIds ?? existingSelf.ineffectiveMarkedCardIds)
+				: [];
+		const prevMarkedForPremature = Array.isArray(prematureMarkedCardIds)
+			? effectiveMarkedIds
+			: (existingSelf?.markedCardIds ?? []);
+		const reconciledPrematureIds = reconcilePrematureMarkedCardIds({
+			selectedCardIds: sortedSelectedIds,
+			prevMarkedCardIds: prevMarkedForPremature,
+			prevPrematureMarkedCardIds: rawPrevPremature,
+			prevCardStates: existingSelf?.cardStates,
+			nextMarkedCardIds: effectiveMarkedIds,
+			occurringEventIds: occurringIds
+		});
 		const progress = computePlayerBoardProgress({
 			selectedCardIds: sortedSelectedIds,
 			markedCardIds: effectiveMarkedIds,
-			occurringEventIds: sessionDocData.occurringEventIds ?? []
+			prematureMarkedCardIds: reconciledPrematureIds,
+			occurringEventIds: occurringIds
 		});
 		const nowMs = Date.now();
 		const zeroEpochMs = resolveSessionZeroEpochMs(sessionDocData);
@@ -1641,16 +1826,23 @@ export class BingoDatabase {
 		const prevMarkedForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
 			? progress.markedInBoardIds
 			: (existingSelf?.markedCardIds ?? []);
+		const prevPrematureForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
+			? progress.prematureMarkedCardIds
+			: Array.isArray(existingSelf?.prematureMarkedCardIds)
+				? existingSelf.prematureMarkedCardIds
+				: [];
 		const prevMarkingsForTiebreaker = Array.isArray(tiebreakerBoardMarkings)
 			? tiebreakerBoardMarkings
 			: (existingSelf?.tiebreakerBoardMarkings ?? []);
 		const nextTiebreaker = computeNextTiebreakerBoardMarkings({
 			prevSelectedCardIds: prevSelectedForTiebreaker,
 			prevMarkedCardIds: prevMarkedForTiebreaker,
+			prevPrematureMarkedCardIds: prevPrematureForTiebreaker,
 			prevTiebreakerBoardMarkings: prevMarkingsForTiebreaker,
 			nextSelectedCardIds: sortedSelectedIds,
 			nextMarkedCardIds: progress.markedInBoardIds,
-			occurringEventIds: sessionDocData.occurringEventIds ?? [],
+			nextPrematureMarkedCardIds: progress.prematureMarkedCardIds,
+			occurringEventIds: occurringIds,
 			zeroEpochMs,
 			nowMs
 		});
@@ -1670,6 +1862,7 @@ export class BingoDatabase {
 			selectedCardIds: sortedSelectedIds,
 			unselectedCardIds,
 			markedCardIds: progress.markedInBoardIds,
+			prematureMarkedCardIds: progress.prematureMarkedCardIds,
 			cardStates: progress.cardStates,
 			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed,
@@ -1684,6 +1877,7 @@ export class BingoDatabase {
 			participantType,
 			teamId: teamId ?? null,
 			selectedCardIds: sortedSelectedIds,
+			prematureMarkedCardIds: progress.prematureMarkedCardIds,
 			eventsMatchedSoFar: progress.eventsMatchedSoFar,
 			matchedCardIds: progress.matchedCardIds,
 			tiebreakerBoardMarkings: nextTiebreaker,
@@ -1761,6 +1955,7 @@ export class BingoDatabase {
 				participantType: existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 				teamId: existing.teamId ?? null,
 				markedCardIds: existing.markedCardIds ?? [],
+				prematureMarkedCardIds: existing.prematureMarkedCardIds,
 				credentials: existing.credentials ?? null
 			});
 		}
@@ -1793,6 +1988,7 @@ export class BingoDatabase {
 			participantType: existing.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 			teamId: existing.teamId ?? null,
 			markedCardIds: existing.markedCardIds ?? [],
+			prematureMarkedCardIds: existing.prematureMarkedCardIds,
 			credentials: existing.credentials ?? null
 		});
 	}
@@ -1838,16 +2034,39 @@ export class BingoDatabase {
 			}
 
 			const occurringIds = store.session?.occurringEventIds ?? [];
+			const selectedForExisting =
+				Array.isArray(existing.cardStates) && existing.cardStates.length === TOTAL_BINGO_CARDS
+					? extractBoardSelectionFromStates(existing.cardStates).selectedCardIds
+					: (existing.selectedCardIds ?? []);
+			const prevPrematureIds = reconcilePrematureMarkedCardIds({
+				selectedCardIds: selectedForExisting,
+				prevMarkedCardIds: existing.markedCardIds ?? [],
+				prevPrematureMarkedCardIds:
+					existing.prematureMarkedCardIds ?? existing.ineffectiveMarkedCardIds,
+				prevCardStates: existing.cardStates,
+				nextMarkedCardIds: existing.markedCardIds ?? [],
+				occurringEventIds: occurringIds
+			});
 			const prevProgress = computePlayerBoardProgress({
 				cardStates: existing.cardStates,
 				selectedCardIds: existing.selectedCardIds,
 				markedCardIds: existing.markedCardIds ?? [],
+				prematureMarkedCardIds: prevPrematureIds,
+				occurringEventIds: occurringIds
+			});
+			const nextPrematureIds = reconcilePrematureMarkedCardIds({
+				selectedCardIds: prevProgress.selectedCardIds,
+				prevMarkedCardIds: prevProgress.markedInBoardIds,
+				prevPrematureMarkedCardIds: prevProgress.prematureMarkedCardIds,
+				prevCardStates: existing.cardStates,
+				nextMarkedCardIds: cleanMarked,
 				occurringEventIds: occurringIds
 			});
 			const nextProgress = computePlayerBoardProgress({
 				cardStates: existing.cardStates,
 				selectedCardIds: existing.selectedCardIds,
 				markedCardIds: cleanMarked,
+				prematureMarkedCardIds: nextPrematureIds,
 				occurringEventIds: occurringIds
 			});
 
@@ -1872,9 +2091,11 @@ export class BingoDatabase {
 			const nextTiebreaker = computeNextTiebreakerBoardMarkings({
 				prevSelectedCardIds: prevProgress.selectedCardIds,
 				prevMarkedCardIds: prevProgress.markedInBoardIds,
+				prevPrematureMarkedCardIds: prevProgress.prematureMarkedCardIds,
 				prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
 				nextSelectedCardIds: nextProgress.selectedCardIds,
 				nextMarkedCardIds: nextProgress.markedInBoardIds,
+				nextPrematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 				occurringEventIds: occurringIds,
 				zeroEpochMs: resolveSessionZeroEpochMs(store.session),
 				nowMs
@@ -1884,6 +2105,7 @@ export class BingoDatabase {
 				...existing,
 				selectedCardIds: nextProgress.selectedCardIds,
 				markedCardIds: nextProgress.markedInBoardIds,
+				prematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 				cardStates: nextProgress.cardStates,
 				tiebreakerBoardMarkings: nextTiebreaker,
 				bingoClaimed: nextBingoClaimed,
@@ -1896,6 +2118,7 @@ export class BingoDatabase {
 				participantType,
 				teamId,
 				selectedCardIds: nextProgress.selectedCardIds,
+				prematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 				matchedCardIds: nextProgress.matchedCardIds,
 				tiebreakerBoardMarkings: nextTiebreaker,
@@ -1996,16 +2219,39 @@ export class BingoDatabase {
 
 		const existing = playerSnap.data();
 		const occurringIds = sessionData.occurringEventIds ?? [];
+		const selectedForExisting =
+			Array.isArray(existing.cardStates) && existing.cardStates.length === TOTAL_BINGO_CARDS
+				? extractBoardSelectionFromStates(existing.cardStates).selectedCardIds
+				: (existing.selectedCardIds ?? []);
+		const prevPrematureIds = reconcilePrematureMarkedCardIds({
+			selectedCardIds: selectedForExisting,
+			prevMarkedCardIds: existing.markedCardIds ?? [],
+			prevPrematureMarkedCardIds:
+				existing.prematureMarkedCardIds ?? existing.ineffectiveMarkedCardIds,
+			prevCardStates: existing.cardStates,
+			nextMarkedCardIds: existing.markedCardIds ?? [],
+			occurringEventIds: occurringIds
+		});
 		const prevProgress = computePlayerBoardProgress({
 			cardStates: existing.cardStates,
 			selectedCardIds: existing.selectedCardIds,
 			markedCardIds: existing.markedCardIds ?? [],
+			prematureMarkedCardIds: prevPrematureIds,
+			occurringEventIds: occurringIds
+		});
+		const nextPrematureIds = reconcilePrematureMarkedCardIds({
+			selectedCardIds: prevProgress.selectedCardIds,
+			prevMarkedCardIds: prevProgress.markedInBoardIds,
+			prevPrematureMarkedCardIds: prevProgress.prematureMarkedCardIds,
+			prevCardStates: existing.cardStates,
+			nextMarkedCardIds: cleanMarked,
 			occurringEventIds: occurringIds
 		});
 		const nextProgress = computePlayerBoardProgress({
 			cardStates: existing.cardStates,
 			selectedCardIds: existing.selectedCardIds,
 			markedCardIds: cleanMarked,
+			prematureMarkedCardIds: nextPrematureIds,
 			occurringEventIds: occurringIds
 		});
 
@@ -2030,9 +2276,11 @@ export class BingoDatabase {
 		const nextTiebreaker = computeNextTiebreakerBoardMarkings({
 			prevSelectedCardIds: prevProgress.selectedCardIds,
 			prevMarkedCardIds: prevProgress.markedInBoardIds,
+			prevPrematureMarkedCardIds: prevProgress.prematureMarkedCardIds,
 			prevTiebreakerBoardMarkings: existing.tiebreakerBoardMarkings,
 			nextSelectedCardIds: nextProgress.selectedCardIds,
 			nextMarkedCardIds: nextProgress.markedInBoardIds,
+			nextPrematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 			occurringEventIds: occurringIds,
 			zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
 			nowMs
@@ -2044,6 +2292,7 @@ export class BingoDatabase {
 		batch.update(this.resultDocRef(playerId), {
 			selectedCardIds: nextProgress.selectedCardIds,
 			markedCardIds: nextProgress.markedInBoardIds,
+			prematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 			cardStates: nextProgress.cardStates,
 			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed: nextBingoClaimed,
@@ -2057,6 +2306,7 @@ export class BingoDatabase {
 				participantType,
 				teamId,
 				selectedCardIds: nextProgress.selectedCardIds,
+				prematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 				eventsMatchedSoFar: nextProgress.eventsMatchedSoFar,
 				matchedCardIds: nextProgress.matchedCardIds,
 				tiebreakerBoardMarkings: nextTiebreaker,
@@ -2133,6 +2383,7 @@ export class BingoDatabase {
 			...existing,
 			selectedCardIds: nextProgress.selectedCardIds,
 			markedCardIds: nextProgress.markedInBoardIds,
+			prematureMarkedCardIds: nextProgress.prematureMarkedCardIds,
 			cardStates: nextProgress.cardStates,
 			tiebreakerBoardMarkings: nextTiebreaker,
 			bingoClaimed: nextBingoClaimed,
@@ -2452,11 +2703,29 @@ export class BingoDatabase {
 		const playerResult = snap.results.find((r) => r.playerId === playerId);
 		if (!playerResult) return null;
 
-		const occurringSet = new Set(snap.session?.occurringEventIds ?? []);
-		const markedSet = new Set(playerResult.markedCardIds ?? []);
+		const occurringIds = snap.session?.occurringEventIds ?? [];
+		const occurringSet = new Set(occurringIds);
 		const { selectedCardIds, unselectedCardIds } = extractBoardSelectionFromStates(
 			playerResult.cardStates ?? []
 		);
+		const reconciledPrematureIds = reconcilePrematureMarkedCardIds({
+			selectedCardIds,
+			prevMarkedCardIds: playerResult.markedCardIds ?? [],
+			prevPrematureMarkedCardIds:
+				playerResult.prematureMarkedCardIds ?? playerResult.ineffectiveMarkedCardIds,
+			prevCardStates: playerResult.cardStates,
+			nextMarkedCardIds: playerResult.markedCardIds ?? [],
+			occurringEventIds: occurringIds
+		});
+		const progress = computePlayerBoardProgress({
+			cardStates: playerResult.cardStates,
+			selectedCardIds,
+			markedCardIds: playerResult.markedCardIds ?? [],
+			prematureMarkedCardIds: reconciledPrematureIds,
+			occurringEventIds: occurringIds
+		});
+		const markedSet = new Set(progress.markedInBoardIds);
+		const prematureSet = new Set(progress.prematureMarkedCardIds);
 		const selectedSet = new Set(selectedCardIds);
 		const tiebreakerBoardMarkings = normalizeTiebreakerBoardMarkings(
 			playerResult.tiebreakerBoardMarkings,
@@ -2468,18 +2737,20 @@ export class BingoDatabase {
 			const isSelected = selectedSet.has(card.id);
 			const isMarked = markedSet.has(card.id);
 			const hasOccurred = occurringSet.has(card.id);
+			const isPrematureMark = isSelected && isMarked && prematureSet.has(card.id);
+			const isEffectiveMark = isSelected && isMarked && hasOccurred && !isPrematureMark;
 			const boardSlotIndex = slotByCardId.has(card.id) ? slotByCardId.get(card.id) : null;
 			const markingEpochMs =
-				boardSlotIndex !== null && isMarked && hasOccurred
+				boardSlotIndex !== null && isEffectiveMark
 					? (tiebreakerBoardMarkings[boardSlotIndex] ?? null)
 					: null;
-			const cardState = Array.isArray(playerResult.cardStates)
-				? playerResult.cardStates[card.id]
-				: CARD_STATE.NOT_IN_BOARD;
+			const cardState = progress.cardStates[card.id] ?? CARD_STATE.NOT_IN_BOARD;
 
 			let situationalCategory = 'unselected_not_occurred';
 			if (isSelected) {
-				if (isMarked && hasOccurred) situationalCategory = 'marked_and_occurred';
+				if (isEffectiveMark) situationalCategory = 'marked_and_occurred';
+				else if (isMarked && hasOccurred && isPrematureMark)
+					situationalCategory = 'premature_marked_and_occurred';
 				else if (isMarked && !hasOccurred) situationalCategory = 'marked_not_occurred';
 				else if (!isMarked && hasOccurred) situationalCategory = 'unmarked_and_occurred';
 				else situationalCategory = 'unmarked_not_occurred';
@@ -2491,6 +2762,8 @@ export class BingoDatabase {
 				...card,
 				isSelected,
 				isMarked,
+				isPrematureMark,
+				isEffectiveMark,
 				hasOccurred,
 				boardSlotIndex,
 				markingEpochMs,
@@ -2503,7 +2776,10 @@ export class BingoDatabase {
 		const unselectedCards = cardsDetailed.filter((c) => !c.isSelected);
 
 		const markedAndOccurredCardIds = chosenCards
-			.filter((c) => c.isMarked && c.hasOccurred)
+			.filter((c) => c.isEffectiveMark)
+			.map((c) => c.id);
+		const prematureMarkedAndOccurredCardIds = chosenCards
+			.filter((c) => c.isMarked && c.hasOccurred && c.isPrematureMark)
 			.map((c) => c.id);
 
 		return {
@@ -2519,12 +2795,15 @@ export class BingoDatabase {
 			nameLocked: isParticipantNameLocked(snap.session?.status),
 			selectedCardIds,
 			unselectedCardIds,
-			markedCardIds: Array.from(markedSet).sort((a, b) => a - b),
+			markedCardIds: progress.markedInBoardIds,
+			prematureMarkedCardIds: progress.prematureMarkedCardIds,
+			ineffectiveMarkedCardIds: progress.prematureMarkedCardIds,
 			tiebreakerBoardMarkings,
 			occurringEventIds: Array.from(occurringSet).sort((a, b) => a - b),
 			chosenCards,
 			unselectedCards,
 			markedAndOccurredCardIds,
+			prematureMarkedAndOccurredCardIds,
 			markedAndNotOccurredCardIds: chosenCards
 				.filter((c) => c.isMarked && !c.hasOccurred)
 				.map((c) => c.id),
@@ -2795,25 +3074,45 @@ export class BingoDatabase {
 			}
 
 			const sessionData = store.session;
-			const occurringSet = new Set(sessionData.occurringEventIds ?? []);
+			const prevOccurringIds = Array.isArray(sessionData.occurringEventIds)
+				? sessionData.occurringEventIds
+				: [];
+			const occurringSet = new Set(prevOccurringIds);
 			occurringSet.add(cardId);
 			const updatedOccurringIds = Array.from(occurringSet).sort((a, b) => a - b);
 			const nowIso = new Date().toISOString();
 
 			const playersWithCardInBoard = [];
 			const playersMatchedThisCard = [];
+			const playersPrematureOnThisCard = [];
 			const totalPlayers = store.results.size;
 
 			for (const [playerId, playerData] of store.results.entries()) {
+				const selectedForPlayer =
+					Array.isArray(playerData.cardStates) && playerData.cardStates.length === TOTAL_BINGO_CARDS
+						? extractBoardSelectionFromStates(playerData.cardStates).selectedCardIds
+						: (playerData.selectedCardIds ?? []);
+				const prematureBeforeEvent = reconcilePrematureMarkedCardIds({
+					selectedCardIds: selectedForPlayer,
+					prevMarkedCardIds: playerData.markedCardIds ?? [],
+					prevPrematureMarkedCardIds:
+						playerData.prematureMarkedCardIds ?? playerData.ineffectiveMarkedCardIds,
+					prevCardStates: playerData.cardStates,
+					nextMarkedCardIds: playerData.markedCardIds ?? [],
+					occurringEventIds: prevOccurringIds
+				});
 				const progress = computePlayerBoardProgress({
 					cardStates: playerData.cardStates,
 					selectedCardIds: playerData.selectedCardIds,
 					markedCardIds: playerData.markedCardIds ?? [],
+					prematureMarkedCardIds: prematureBeforeEvent,
 					occurringEventIds: updatedOccurringIds
 				});
 
 				const hadCardInBoard = progress.cardStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
 				const wasValidatedHit = progress.cardStates[cardId] === CARD_STATE.MATCHED;
+				const wasPrematureMark =
+					hadCardInBoard && progress.prematureMarkedCardIds.includes(cardId);
 				const playerName = playerData.playerName ?? playerId;
 				const nextBingoClaimed =
 					Boolean(playerData.bingoClaimed) &&
@@ -2834,13 +3133,22 @@ export class BingoDatabase {
 						eventsMatchedSoFar: progress.eventsMatchedSoFar
 					});
 				}
+				if (wasPrematureMark) {
+					playersPrematureOnThisCard.push({
+						playerId,
+						playerName,
+						eventsMatchedSoFar: progress.eventsMatchedSoFar
+					});
+				}
 
 				const preservedTiebreaker = computeNextTiebreakerBoardMarkings({
 					prevSelectedCardIds: progress.selectedCardIds,
 					prevMarkedCardIds: progress.markedInBoardIds,
+					prevPrematureMarkedCardIds: progress.prematureMarkedCardIds,
 					prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
 					nextSelectedCardIds: progress.selectedCardIds,
 					nextMarkedCardIds: progress.markedInBoardIds,
+					nextPrematureMarkedCardIds: progress.prematureMarkedCardIds,
 					occurringEventIds: updatedOccurringIds,
 					zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
 					allowNewMarkEpoch: false
@@ -2849,6 +3157,7 @@ export class BingoDatabase {
 				store.results.set(playerId, {
 					...playerData,
 					selectedCardIds: progress.selectedCardIds,
+					prematureMarkedCardIds: progress.prematureMarkedCardIds,
 					cardStates: progress.cardStates,
 					tiebreakerBoardMarkings: preservedTiebreaker,
 					bingoClaimed: nextBingoClaimed,
@@ -2862,6 +3171,7 @@ export class BingoDatabase {
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
 					selectedCardIds: progress.selectedCardIds,
+					prematureMarkedCardIds: progress.prematureMarkedCardIds,
 					eventsMatchedSoFar: progress.eventsMatchedSoFar,
 					matchedCardIds: progress.matchedCardIds,
 					tiebreakerBoardMarkings: preservedTiebreaker,
@@ -2895,13 +3205,14 @@ export class BingoDatabase {
 				},
 				{
 					type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-					message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (já marcada por ${playersMatchedThisCard.length}).`,
+					message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (validada por ${playersMatchedThisCard.length}; marcação precoce sem efeito em ${playersPrematureOnThisCard.length}).`,
 					details: {
 						cardId,
 						occurringEventIds: updatedOccurringIds,
 						totalPlayers,
 						playersWithCardInBoard,
 						playersMatchedThisCard,
+						playersPrematureOnThisCard,
 						status: nextStatus
 					}
 				}
@@ -2921,7 +3232,10 @@ export class BingoDatabase {
 		}
 
 		const sessionData = sessionSnap.data();
-		const occurringSet = new Set(sessionData.occurringEventIds ?? []);
+		const prevOccurringIds = Array.isArray(sessionData.occurringEventIds)
+			? sessionData.occurringEventIds
+			: [];
+		const occurringSet = new Set(prevOccurringIds);
 		occurringSet.add(cardId);
 		const updatedOccurringIds = Array.from(occurringSet).sort((a, b) => a - b);
 
@@ -2930,19 +3244,36 @@ export class BingoDatabase {
 
 		const playersWithCardInBoard = [];
 		const playersMatchedThisCard = [];
+		const playersPrematureOnThisCard = [];
 		const totalPlayers = resultsSnap.docs.length;
 
 		for (const playerDoc of resultsSnap.docs) {
 			const playerData = playerDoc.data();
+			const selectedForPlayer =
+				Array.isArray(playerData.cardStates) && playerData.cardStates.length === TOTAL_BINGO_CARDS
+					? extractBoardSelectionFromStates(playerData.cardStates).selectedCardIds
+					: (playerData.selectedCardIds ?? []);
+			const prematureBeforeEvent = reconcilePrematureMarkedCardIds({
+				selectedCardIds: selectedForPlayer,
+				prevMarkedCardIds: playerData.markedCardIds ?? [],
+				prevPrematureMarkedCardIds:
+					playerData.prematureMarkedCardIds ?? playerData.ineffectiveMarkedCardIds,
+				prevCardStates: playerData.cardStates,
+				nextMarkedCardIds: playerData.markedCardIds ?? [],
+				occurringEventIds: prevOccurringIds
+			});
 			const progress = computePlayerBoardProgress({
 				cardStates: playerData.cardStates,
 				selectedCardIds: playerData.selectedCardIds,
 				markedCardIds: playerData.markedCardIds ?? [],
+				prematureMarkedCardIds: prematureBeforeEvent,
 				occurringEventIds: updatedOccurringIds
 			});
 
 			const hadCardInBoard = progress.cardStates[cardId] !== CARD_STATE.NOT_IN_BOARD;
 			const wasValidatedHit = progress.cardStates[cardId] === CARD_STATE.MATCHED;
+			const wasPrematureMark =
+				hadCardInBoard && progress.prematureMarkedCardIds.includes(cardId);
 			const playerName = playerData.playerName ?? playerDoc.id;
 			const nextBingoClaimed =
 				Boolean(playerData.bingoClaimed) &&
@@ -2963,13 +3294,22 @@ export class BingoDatabase {
 					eventsMatchedSoFar: progress.eventsMatchedSoFar
 				});
 			}
+			if (wasPrematureMark) {
+				playersPrematureOnThisCard.push({
+					playerId: playerDoc.id,
+					playerName,
+					eventsMatchedSoFar: progress.eventsMatchedSoFar
+				});
+			}
 
 			const preservedTiebreaker = computeNextTiebreakerBoardMarkings({
 				prevSelectedCardIds: progress.selectedCardIds,
 				prevMarkedCardIds: progress.markedInBoardIds,
+				prevPrematureMarkedCardIds: progress.prematureMarkedCardIds,
 				prevTiebreakerBoardMarkings: playerData.tiebreakerBoardMarkings,
 				nextSelectedCardIds: progress.selectedCardIds,
 				nextMarkedCardIds: progress.markedInBoardIds,
+				nextPrematureMarkedCardIds: progress.prematureMarkedCardIds,
 				occurringEventIds: updatedOccurringIds,
 				zeroEpochMs: resolveSessionZeroEpochMs(sessionData),
 				allowNewMarkEpoch: false
@@ -2977,6 +3317,7 @@ export class BingoDatabase {
 
 			batch.update(playerDoc.ref, {
 				selectedCardIds: progress.selectedCardIds,
+				prematureMarkedCardIds: progress.prematureMarkedCardIds,
 				cardStates: progress.cardStates,
 				tiebreakerBoardMarkings: preservedTiebreaker,
 				bingoClaimed: nextBingoClaimed,
@@ -2992,6 +3333,7 @@ export class BingoDatabase {
 					participantType: playerData.participantType ?? PARTICIPANT_TYPE.INDIVIDUAL,
 					teamId: playerData.teamId ?? null,
 					selectedCardIds: progress.selectedCardIds,
+					prematureMarkedCardIds: progress.prematureMarkedCardIds,
 					eventsMatchedSoFar: progress.eventsMatchedSoFar,
 					matchedCardIds: progress.matchedCardIds,
 					tiebreakerBoardMarkings: preservedTiebreaker,
@@ -3026,13 +3368,14 @@ export class BingoDatabase {
 			},
 			{
 				type: LOG_OPERATION_TYPE.SUBCOLLECTIONS_UPDATED,
-				message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (já marcada por ${playersMatchedThisCard.length}).`,
+				message: `Subcoleções e documentos atualizados: 'bingo/${this.sessionId}.occurringEventIds' (${updatedOccurringIds.length} evento(s)), '${SUBCOLLECTIONS.RESULTS}' (${totalPlayers} doc(s)) e '${SUBCOLLECTIONS.SCORES}' (${totalPlayers} doc(s)). Cartelas com a carta #${cardId}: ${playersWithCardInBoard.length}/${totalPlayers} (validada por ${playersMatchedThisCard.length}; marcação precoce sem efeito em ${playersPrematureOnThisCard.length}).`,
 				details: {
 					cardId,
 					occurringEventIds: updatedOccurringIds,
 					totalPlayers,
 					playersWithCardInBoard,
 					playersMatchedThisCard,
+					playersPrematureOnThisCard,
 					status: nextStatus
 				}
 			}
