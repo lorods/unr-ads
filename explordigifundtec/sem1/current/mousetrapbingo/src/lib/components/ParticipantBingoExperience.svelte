@@ -2515,10 +2515,6 @@
 		{#if previousSessions.length === 0}
 		<div class="empty-state-box">
 			<p>Nenhuma sessão anterior encontrada no armazenamento atual.</p>
-			<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
-				onclick={handleSeedPreviousSessionsDemo}>
-				🧪 Carregar 2 sessões anteriores de demonstração
-			</button>
 		</div>
 		{:else}
 		<div class="mini-history-list">
@@ -2666,10 +2662,6 @@
 		</div>
 
 		<div class="history-toolbar">
-			<button type="button" class="btn btn-sm btn-secondary" disabled={busyAction !=='' || !canMutateDb}
-				onclick={handleSeedPreviousSessionsDemo}>
-				🧪 Popular 2 sessões anteriores de demonstração
-			</button>
 			<button type="button" class="btn btn-sm btn-outline" disabled={loadingHistory}
 				onclick={refreshPreviousSessionsHistory}>
 				↻ Atualizar histórico
@@ -2680,10 +2672,6 @@
 	{#if previousSessions.length === 0}
 	<div class="empty-state-box">
 		<p>Nenhuma sessão registrada no histórico ainda.</p>
-		<small>
-			Clique em <strong>"🧪 Popular 2 sessões anteriores de demonstração"</strong> acima para
-			inspecionar resultados completos de sessões anteriores.
-		</small>
 	</div>
 	{:else}
 	<div class="history-sessions-list">
@@ -3032,10 +3020,7 @@
 		max-width: 1440px;
 		margin: 0 auto;
 		padding:
-			clamp(0.75rem, 2vw, 1.25rem)
-			max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-right, 0px))
-			max(clamp(1.75rem, 4vw, 3rem), env(safe-area-inset-bottom, 0px))
-			max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-left, 0px));
+			clamp(0.75rem, 2vw, 1.25rem) max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-right, 0px)) max(clamp(1.75rem, 4vw, 3rem), env(safe-area-inset-bottom, 0px)) max(clamp(0.75rem, 2.5vw, 1.5rem), env(safe-area-inset-left, 0px));
 		display: flex;
 		flex-direction: column;
 		gap: clamp(0.85rem, 2vw, 1.25rem);
@@ -3412,7 +3397,8 @@
 		width: 100%;
 	}
 
-	@media (orientation: portrait), (max-width: 1080px) {
+	@media (orientation: portrait),
+	(max-width: 1080px) {
 		.main-session-grid {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -4017,10 +4003,7 @@
 		align-items: center;
 		justify-content: center;
 		padding:
-			max(0.75rem, env(safe-area-inset-top, 0px))
-			max(0.75rem, env(safe-area-inset-right, 0px))
-			max(0.75rem, env(safe-area-inset-bottom, 0px))
-			max(0.75rem, env(safe-area-inset-left, 0px));
+			max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
 		overflow-y: auto;
 		z-index: 1000;
 	}
@@ -4339,10 +4322,7 @@
 		gap: 0.5vw;
 		align-items: center;
 		padding:
-			calc(0.75rem + env(safe-area-inset-top, 0px))
-			max(1.1rem, env(safe-area-inset-right, 0px))
-			1.15rem
-			max(1.1rem, env(safe-area-inset-left, 0px));
+			calc(0.75rem + env(safe-area-inset-top, 0px)) max(1.1rem, env(safe-area-inset-right, 0px)) 1.15rem max(1.1rem, env(safe-area-inset-left, 0px));
 		border-radius: 0 0 10px 10px;
 		font-size: 0.86rem;
 	}
@@ -4415,19 +4395,22 @@
 	/* ========================================================================= */
 	/* RESPONSIVIDADE MULTI-ORIENTAÇÃO (PORTRAIT & LANDSCAPE — CHECKPOINT 5.1)   */
 	/* ========================================================================= */
-	@media (max-width: 1220px), (orientation: portrait) {
+	@media (max-width: 1220px),
+	(orientation: portrait) {
 		.situational-metrics-grid {
 			grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
 		}
 	}
 
-	@media (max-width: 960px), (orientation: portrait) {
+	@media (max-width: 960px),
+	(orientation: portrait) {
 		.lifecycle-steps-row {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
 
-	@media (orientation: portrait), (max-width: 820px) {
+	@media (orientation: portrait),
+	(max-width: 820px) {
 		.topbar {
 			flex-direction: column;
 			align-items: stretch;
@@ -4591,10 +4574,7 @@
 		.modal-backdrop {
 			align-items: flex-start;
 			padding:
-				max(0.5rem, env(safe-area-inset-top, 0px))
-				max(0.75rem, env(safe-area-inset-right, 0px))
-				max(0.5rem, env(safe-area-inset-bottom, 0px))
-				max(0.75rem, env(safe-area-inset-left, 0px));
+				max(0.5rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) max(0.5rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
 		}
 
 		.identity-dialog {
