@@ -9,19 +9,25 @@ export const isFirebaseConfigured = Boolean(
 );
 
 const firebaseConfig = {
-	apiKey: env.VITE_FIREBASE_API_KEY || 'demo-api-key',
-	authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'demo-mousetrapbingo.firebaseapp.com',
-	projectId: env.VITE_FIREBASE_PROJECT_ID || 'demo-mousetrapbingo',
-	storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'demo-mousetrapbingo.appspot.com',
-	messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '000000000000',
-	appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:000000000000'
+	apiKey: env.VITE_FIREBASE_API_KEY || undefined,
+	authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || undefined,
+	projectId: env.VITE_FIREBASE_PROJECT_ID || undefined,
+	storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || undefined,
+	messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || undefined,
+	appId: env.VITE_FIREBASE_APP_ID || undefined,
+	measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || undefined
 };
 
 if (env.VITE_FIREBASE_MEASUREMENT_ID) {
 	firebaseConfig.measurementId = env.VITE_FIREBASE_MEASUREMENT_ID;
 }
 
-export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+export const app = isFirebaseConfigured
+	? getApps().length
+		? getApp()
+		: initializeApp(firebaseConfig)
+	: null;
+
 export const db = getFirestore(app);
 
 /**
